@@ -1,0 +1,9 @@
+{
+  "name": "Reprography Center, FCE Iwo",
+  "short_name": "Reprography",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0D1B6E",
+  "theme_color": "#0D1B6E",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

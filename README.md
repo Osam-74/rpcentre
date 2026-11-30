@@ -1,0 +1,84 @@
+# Reprography Center Record App
+
+Federal College of Education, Iwo. Records every printing and photocopy job (with waste paper), gives a summary for any day or date range, and downloads the full table and the summary as Excel/CSV and PDF.
+
+Stack: React (Vite) + Tailwind CSS, Supabase (database), GitHub, Vercel.
+
+## What it does
+
+- **PIN pad** before anything loads. Default PIN `0000`, a change is forced on first login (0000 is not allowed again). 5 wrong tries lock the pad for 5 minutes. Auto-locks after 10 minutes idle. Lock button in the header.
+- **Printing** and **Photocopy** tabs, recorded and summarised separately.
+- Price fills in automatically and live. It can be overridden (marked **Adjusted**, with the original calculated price kept beside it).
+- Optional **waste (sheets)** and **note** on every entry.
+- **Records**: filter by day or range, Edit and Delete (delete asks to confirm), "Edited" label with time.
+- **Summary**: jobs, pages/copies and amount for printing and photocopy, total waste, grand total.
+- **Downloads**: Full table and Summary table, each as Excel/CSV and PDF. PDFs carry the college name, section name and date range in the header.
+- **Pricing bar** at the top. Editing rates needs the admin PIN. New rates apply to new entries only.
+- **Today so far** running total on the home screen.
+- **Admin area** at `/admin` with its own PIN (also forced to change): reset the staff PIN, change the admin PIN, edit rates, audit trail (every edit/delete), export/restore backups, and automatic daily backups.
+
+Pricing (stored in the database, never hard-coded):
+
+| Printing | | Photocopy | |
+|---|---|---|---|
+| 1 page | N100 | 1 copy | N50 |
+| 2 pages | N150 | 3 copies | N100 |
+| 3 pages | N250 | 7 copies | N250 |
+
+## How the PINs stay out of GitHub
+
+PINs are never in the front-end code or the repo. They live in Supabase as bcrypt hashes. The browser only ever sends the typed PIN to a database function (`login`), which checks it on the server, enforces the 5-try lockout, and returns a short-lived session token. The public Supabase "anon" key cannot read or write any table directly (Row Level Security is on with no policies). Everything goes through the functions in `supabase/schema.sql`.
+
+## Setup (about 15 minutes, all free tier)
+
+### 1. Supabase
+1. Create a free project at supabase.com.
+2. Open **SQL Editor > New query**, paste the whole of `supabase/schema.sql`, click **Run**. (Safe to run again; it never resets PINs or deletes records.)
+3. Open **Project Settings > API** and copy the **Project URL** and the **anon public** key.
+
+### 2. GitHub
+```bash
+git init
+git add .
+git commit -m "Reprography Center Record App"
+git branch -M main
+git remote add origin https://github.com/YOUR-USERNAME/reprography-center.git
+git push -u origin main
+```
+`.env` is git-ignored. Only `.env.example` (empty) is in the repo.
+
+### 3. Vercel
+1. vercel.com > **Add New > Project** > import the GitHub repo. Framework preset: **Vite** (auto-detected).
+2. Add two **Environment Variables**:
+   - `VITE_SUPABASE_URL` = your Project URL
+   - `VITE_SUPABASE_ANON_KEY` = your anon public key
+3. **Deploy**.
+
+### 4. First use
+1. Open the site, enter `0000`, then choose a new 4-digit staff PIN.
+2. Open `/admin`, enter `0000`, then choose a new admin PIN.
+
+Do step 4 right after deploying so nobody else can claim the default PINs.
+
+## Run locally
+
+```bash
+npm install
+cp .env.example .env     # fill in the two values
+npm run dev
+npm test                 # pricing tables + database rules
+```
+
+## Tests
+
+`npm test` runs 36 tests:
+- Every row of the pricing tables in the brief (printing 1-5 pages, photocopy 1-7 copies), plus rates not being hard-coded.
+- The real `supabase/schema.sql` on an in-memory Postgres: login, forced PIN change, 0000 refusal, 5-try lockout, hashed PINs, server-side pricing, override/Adjusted, edit and delete with audit rows, rate changes needing the admin PIN, staff PIN reset, export/restore, daily backup, and that the anon role cannot read tables.
+
+## Notes
+
+- Dates and times use the device clock (Africa/Lagos for the college). Daily backups use Lagos time.
+- PDFs show money as `NGN 1,250` because the standard PDF fonts have no naira sign. The app and CSV show amounts in the same plain way inside the file, with the currency in the column title.
+- Lost admin PIN: in Supabase SQL Editor run
+  `update settings set admin_pin_hash = extensions.crypt('0000', extensions.gen_salt('bf')), admin_pin_changed = false where id = 1;`
+- Supabase free projects pause after about a week with no activity. Opening the app every day keeps it awake; if it ever pauses, click **Restore** in the Supabase dashboard (no data is lost).

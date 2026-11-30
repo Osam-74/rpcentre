@@ -1,0 +1,447 @@
+-- ============================================================================
+-- Reprography Center Record App : Supabase schema
+-- Federal College of Education, Iwo
+--
+-- Run this whole file once in Supabase > SQL Editor > New query > Run.
+-- It is safe to re-run (it will NOT reset PINs or delete records).
+--
+-- Security model
+--   * All tables have Row Level Security ON and NO policies, so the public
+--     "anon" key cannot read or write any table directly.
+--   * The app only talks to the functions below (rpc). Each one checks a
+--     session token that is issued after a correct PIN.
+--   * PINs are stored as bcrypt hashes. They are never in the front-end code
+--     or in the GitHub repository. Default PIN for both is 0000 and must be
+--     changed on first use.
+--   * 5 wrong attempts lock that PIN pad for 5 minutes (enforced here).
+-- ============================================================================
+
+create extension if not exists pgcrypto with schema extensions;
+
+-- ---------------------------------------------------------------- tables ---
+create table if not exists public.settings (
+  id                  int primary key default 1 check (id = 1),
+  print_bundle_price  numeric not null default 150,
+  print_single_price  numeric not null default 100,
+  copy_bundle_price   numeric not null default 100,
+  copy_single_price   numeric not null default 50,
+  staff_pin_hash      text not null,
+  admin_pin_hash      text not null,
+  staff_pin_changed   boolean not null default false,
+  admin_pin_changed   boolean not null default false,
+  staff_failed        int not null default 0,
+  staff_locked_until  timestamptz,
+  admin_failed        int not null default 0,
+  admin_locked_until  timestamptz,
+  updated_at          timestamptz not null default now()
+);
+
+create table if not exists public.entries (
+  id                uuid primary key default gen_random_uuid(),
+  type              text not null check (type in ('print', 'photocopy')),
+  quantity          int  not null check (quantity > 0),
+  calculated_price  numeric not null check (calculated_price >= 0),
+  final_price       numeric not null check (final_price >= 0),
+  adjusted          boolean not null default false,
+  waste_sheets      int not null default 0 check (waste_sheets >= 0),
+  note              text,
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null default now(),
+  edited            boolean not null default false
+);
+create index if not exists entries_created_idx on public.entries (created_at);
+create index if not exists entries_type_idx on public.entries (type, created_at);
+
+create table if not exists public.audit_log (
+  id          uuid primary key default gen_random_uuid(),
+  entry_id    uuid,
+  action      text not null,   -- edit | delete | create_batch | pin_reset | admin_pin_change | rates_change | restore
+  before      jsonb,
+  after       jsonb,
+  created_at  timestamptz not null default now()
+);
+create index if not exists audit_created_idx on public.audit_log (created_at desc);
+
+create table if not exists public.sessions (
+  token       text primary key,
+  role        text not null check (role in ('staff', 'admin')),
+  expires_at  timestamptz not null
+);
+
+-- Daily automatic backup snapshots (filled by the app on first login each day).
+create table if not exists public.backups (
+  id          uuid primary key default gen_random_uuid(),
+  backup_day  date not null unique,
+  entry_count int not null,
+  data        jsonb not null,
+  created_at  timestamptz not null default now()
+);
+
+alter table public.settings  enable row level security;
+alter table public.entries   enable row level security;
+alter table public.audit_log enable row level security;
+alter table public.sessions  enable row level security;
+alter table public.backups   enable row level security;
+-- (no policies on purpose: direct access is denied for anon / authenticated)
+revoke all on public.settings, public.entries, public.audit_log, public.sessions, public.backups from anon, authenticated;
+
+-- Seed the single settings row with default PIN 0000 for staff and admin.
+insert into public.settings (id, staff_pin_hash, admin_pin_hash)
+values (1,
+        extensions.crypt('0000', extensions.gen_salt('bf')),
+        extensions.crypt('0000', extensions.gen_salt('bf')))
+on conflict (id) do nothing;
+
+-- --------------------------------------------------------------- helpers ---
+create or replace function public._require_session(p_token text, p_role text)
+returns void
+language plpgsql security definer set search_path = public, extensions
+as $$
+declare r text;
+begin
+  select role into r from sessions where token = p_token and expires_at > now();
+  if r is null then
+    raise exception 'SESSION_EXPIRED';
+  end if;
+  if p_role = 'admin' and r <> 'admin' then
+    raise exception 'ADMIN_ONLY';
+  end if;
+end $$;
+
+-- ----------------------------------------------------------------- login ---
+-- Returns: ok, token, must_change, locked_seconds, attempts_left
+create or replace function public.login(p_role text, p_pin text)
+returns jsonb
+language plpgsql security definer set search_path = public, extensions
+as $$
+declare
+  s settings%rowtype;
+  v_hash text; v_failed int; v_locked timestamptz; v_changed boolean;
+  v_token text;
+begin
+  if p_role not in ('staff', 'admin') then raise exception 'BAD_ROLE'; end if;
+  select * into s from settings where id = 1;
+
+  if p_role = 'staff' then
+    v_hash := s.staff_pin_hash; v_failed := s.staff_failed; v_locked := s.staff_locked_until; v_changed := s.staff_pin_changed;
+  else
+    v_hash := s.admin_pin_hash; v_failed := s.admin_failed; v_locked := s.admin_locked_until; v_changed := s.admin_pin_changed;
+  end if;
+
+  if v_locked is not null and v_locked > now() then
+    return jsonb_build_object('ok', false, 'locked_seconds', ceil(extract(epoch from (v_locked - now())))::int);
+  end if;
+
+  if extensions.crypt(p_pin, v_hash) = v_hash then
+    if p_role = 'staff' then
+      update settings set staff_failed = 0, staff_locked_until = null where id = 1;
+    else
+      update settings set admin_failed = 0, admin_locked_until = null where id = 1;
+    end if;
+    delete from sessions where expires_at < now();
+    v_token := encode(extensions.gen_random_bytes(32), 'hex');
+    insert into sessions (token, role, expires_at)
+      values (v_token, p_role, now() + case when p_role = 'admin' then interval '30 minutes' else interval '12 hours' end);
+    return jsonb_build_object('ok', true, 'token', v_token, 'must_change', not v_changed);
+  end if;
+
+  v_failed := v_failed + 1;
+  if v_failed >= 5 then
+    if p_role = 'staff' then
+      update settings set staff_failed = 0, staff_locked_until = now() + interval '5 minutes' where id = 1;
+    else
+      update settings set admin_failed = 0, admin_locked_until = now() + interval '5 minutes' where id = 1;
+    end if;
+    return jsonb_build_object('ok', false, 'locked_seconds', 300);
+  end if;
+  if p_role = 'staff' then
+    update settings set staff_failed = v_failed where id = 1;
+  else
+    update settings set admin_failed = v_failed where id = 1;
+  end if;
+  return jsonb_build_object('ok', false, 'attempts_left', 5 - v_failed);
+end $$;
+
+create or replace function public.logout(p_token text)
+returns void language sql security definer set search_path = public as $$
+  delete from sessions where token = p_token;
+$$;
+
+-- Forced first-time change (also used for normal "change PIN").
+-- Needs the current session. Refuses 0000 and non 4-digit values.
+create or replace function public.change_own_pin(p_token text, p_new_pin text)
+returns jsonb
+language plpgsql security definer set search_path = public, extensions
+as $$
+declare r text;
+begin
+  select role into r from sessions where token = p_token and expires_at > now();
+  if r is null then raise exception 'SESSION_EXPIRED'; end if;
+  if p_new_pin !~ '^[0-9]{4}$' then raise exception 'PIN_FORMAT'; end if;
+  if p_new_pin = '0000' then raise exception 'PIN_DEFAULT'; end if;
+  if r = 'staff' then
+    update settings set staff_pin_hash = extensions.crypt(p_new_pin, extensions.gen_salt('bf')),
+                        staff_pin_changed = true, updated_at = now() where id = 1;
+  else
+    update settings set admin_pin_hash = extensions.crypt(p_new_pin, extensions.gen_salt('bf')),
+                        admin_pin_changed = true, updated_at = now() where id = 1;
+    insert into audit_log (action, after) values ('admin_pin_change', jsonb_build_object('by', 'admin'));
+  end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- ------------------------------------------------------------- settings ----
+create or replace function public.get_rates()
+returns jsonb language sql security definer set search_path = public as $$
+  select jsonb_build_object(
+    'print_bundle_price', print_bundle_price, 'print_single_price', print_single_price,
+    'copy_bundle_price',  copy_bundle_price,  'copy_single_price',  copy_single_price)
+  from settings where id = 1;
+$$;
+
+-- Admin PIN is re-checked on every rate change (PIN required by the brief).
+create or replace function public.set_rates(
+  p_token text, p_admin_pin text,
+  p_print_bundle numeric, p_print_single numeric, p_copy_bundle numeric, p_copy_single numeric)
+returns jsonb
+language plpgsql security definer set search_path = public, extensions
+as $$
+declare s settings%rowtype; old_r jsonb;
+begin
+  perform _require_session(p_token, 'staff');
+  select * into s from settings where id = 1;
+  if s.admin_locked_until is not null and s.admin_locked_until > now() then
+    raise exception 'ADMIN_LOCKED';
+  end if;
+  if extensions.crypt(p_admin_pin, s.admin_pin_hash) <> s.admin_pin_hash then
+    update settings set admin_failed = admin_failed + 1 where id = 1;
+    update settings set admin_failed = 0, admin_locked_until = now() + interval '5 minutes'
+      where id = 1 and admin_failed >= 5;
+    raise exception 'ADMIN_PIN_WRONG';
+  end if;
+  if least(p_print_bundle, p_print_single, p_copy_bundle, p_copy_single) < 0 then
+    raise exception 'BAD_RATE';
+  end if;
+  update settings set admin_failed = 0 where id = 1;
+  old_r := get_rates();
+  update settings set print_bundle_price = p_print_bundle, print_single_price = p_print_single,
+                      copy_bundle_price = p_copy_bundle, copy_single_price = p_copy_single,
+                      updated_at = now() where id = 1;
+  insert into audit_log (action, before, after) values ('rates_change', old_r, get_rates());
+  return get_rates();
+end $$;
+
+-- --------------------------------------------------------------- entries ---
+create or replace function public.add_entry(
+  p_token text, p_type text, p_quantity int, p_final_price numeric,
+  p_waste int, p_note text)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare s settings%rowtype; calc numeric; row_ entries%rowtype;
+begin
+  perform _require_session(p_token, 'staff');
+  if p_type not in ('print', 'photocopy') then raise exception 'BAD_TYPE'; end if;
+  if p_quantity is null or p_quantity < 1 then raise exception 'BAD_QTY'; end if;
+  select * into s from settings where id = 1;
+  -- The calculated price is always computed on the server from the saved rates.
+  if p_type = 'print' then
+    calc := (p_quantity / 2) * s.print_bundle_price + (p_quantity % 2) * s.print_single_price;
+  else
+    calc := (p_quantity / 3) * s.copy_bundle_price + (p_quantity % 3) * s.copy_single_price;
+  end if;
+  insert into entries (type, quantity, calculated_price, final_price, adjusted, waste_sheets, note)
+  values (p_type, p_quantity, calc, coalesce(p_final_price, calc),
+          coalesce(p_final_price, calc) <> calc, coalesce(p_waste, 0), nullif(trim(coalesce(p_note, '')), ''))
+  returning * into row_;
+  return to_jsonb(row_);
+end $$;
+
+-- Edit keeps the price rule as saved when the edit changes quantity: the price is
+-- recalculated from the CURRENT rates only if quantity or type changed and no
+-- explicit final price is supplied.
+create or replace function public.update_entry(
+  p_token text, p_id uuid, p_quantity int, p_final_price numeric,
+  p_waste int, p_note text, p_recalculate boolean)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare s settings%rowtype; old_ entries%rowtype; new_ entries%rowtype; calc numeric; fin numeric;
+begin
+  perform _require_session(p_token, 'staff');
+  select * into old_ from entries where id = p_id;
+  if not found then raise exception 'NOT_FOUND'; end if;
+  if p_quantity is null or p_quantity < 1 then raise exception 'BAD_QTY'; end if;
+  select * into s from settings where id = 1;
+
+  if p_recalculate or p_quantity <> old_.quantity then
+    if old_.type = 'print' then
+      calc := (p_quantity / 2) * s.print_bundle_price + (p_quantity % 2) * s.print_single_price;
+    else
+      calc := (p_quantity / 3) * s.copy_bundle_price + (p_quantity % 3) * s.copy_single_price;
+    end if;
+  else
+    calc := old_.calculated_price;
+  end if;
+  fin := coalesce(p_final_price, calc);
+
+  update entries set quantity = p_quantity, calculated_price = calc, final_price = fin,
+         adjusted = (fin <> calc), waste_sheets = coalesce(p_waste, 0),
+         note = nullif(trim(coalesce(p_note, '')), ''), updated_at = now(), edited = true
+   where id = p_id returning * into new_;
+
+  insert into audit_log (entry_id, action, before, after)
+  values (p_id, 'edit', to_jsonb(old_), to_jsonb(new_));
+  return to_jsonb(new_);
+end $$;
+
+create or replace function public.delete_entry(p_token text, p_id uuid)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare old_ entries%rowtype;
+begin
+  perform _require_session(p_token, 'staff');
+  select * into old_ from entries where id = p_id;
+  if not found then raise exception 'NOT_FOUND'; end if;
+  insert into audit_log (entry_id, action, before) values (p_id, 'delete', to_jsonb(old_));
+  delete from entries where id = p_id;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Entries in a date range (ISO timestamps built in the browser from local days).
+create or replace function public.list_entries(p_token text, p_from timestamptz, p_to timestamptz, p_type text default null)
+returns setof entries
+language plpgsql security definer set search_path = public
+as $$
+begin
+  perform _require_session(p_token, 'staff');
+  return query
+    select * from entries
+    where created_at >= p_from and created_at <= p_to
+      and (p_type is null or type = p_type)
+    order by created_at desc;
+end $$;
+
+-- ----------------------------------------------------------------- admin ---
+-- Reset the staff PIN back to 0000; next staff login forces a change again.
+create or replace function public.admin_reset_staff_pin(p_token text)
+returns jsonb
+language plpgsql security definer set search_path = public, extensions
+as $$
+begin
+  perform _require_session(p_token, 'admin');
+  update settings set staff_pin_hash = extensions.crypt('0000', extensions.gen_salt('bf')),
+                      staff_pin_changed = false, staff_failed = 0, staff_locked_until = null,
+                      updated_at = now() where id = 1;
+  delete from sessions where role = 'staff';
+  insert into audit_log (action, after) values ('pin_reset', jsonb_build_object('target', 'staff'));
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function public.admin_audit(p_token text, p_limit int default 200)
+returns setof audit_log
+language plpgsql security definer set search_path = public
+as $$
+begin
+  perform _require_session(p_token, 'admin');
+  return query select * from audit_log order by created_at desc limit least(coalesce(p_limit, 200), 1000);
+end $$;
+
+create or replace function public.admin_export_all(p_token text)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+begin
+  perform _require_session(p_token, 'admin');
+  return jsonb_build_object(
+    'exported_at', now(),
+    'rates', get_rates(),
+    'entries', coalesce((select jsonb_agg(to_jsonb(e) order by e.created_at) from entries e), '[]'::jsonb),
+    'audit_log', coalesce((select jsonb_agg(to_jsonb(a) order by a.created_at) from audit_log a), '[]'::jsonb));
+end $$;
+
+-- Restore from a backup file produced by admin_export_all. Existing ids are kept.
+create or replace function public.admin_restore(p_token text, p_data jsonb)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare n int := 0; e jsonb;
+begin
+  perform _require_session(p_token, 'admin');
+  for e in select * from jsonb_array_elements(coalesce(p_data -> 'entries', '[]'::jsonb)) loop
+    insert into entries (id, type, quantity, calculated_price, final_price, adjusted, waste_sheets, note, created_at, updated_at, edited)
+    values ((e ->> 'id')::uuid, e ->> 'type', (e ->> 'quantity')::int, (e ->> 'calculated_price')::numeric,
+            (e ->> 'final_price')::numeric, coalesce((e ->> 'adjusted')::boolean, false),
+            coalesce((e ->> 'waste_sheets')::int, 0), e ->> 'note',
+            coalesce((e ->> 'created_at')::timestamptz, now()), coalesce((e ->> 'updated_at')::timestamptz, now()),
+            coalesce((e ->> 'edited')::boolean, false))
+    on conflict (id) do nothing;
+    if found then n := n + 1; end if;
+  end loop;
+  insert into audit_log (action, after) values ('restore', jsonb_build_object('entries_added', n));
+  return jsonb_build_object('ok', true, 'entries_added', n);
+end $$;
+
+-- Daily automatic backup: the app calls this after login. It stores one
+-- snapshot per day and keeps the latest 60.
+create or replace function public.ensure_daily_backup(p_token text)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare today date := (now() at time zone 'Africa/Lagos')::date; cnt int;
+begin
+  perform _require_session(p_token, 'staff');
+  if exists (select 1 from backups where backup_day = today) then
+    return jsonb_build_object('created', false);
+  end if;
+  select count(*) into cnt from entries;
+  insert into backups (backup_day, entry_count, data)
+  values (today, cnt, jsonb_build_object('rates', get_rates(),
+          'entries', coalesce((select jsonb_agg(to_jsonb(e) order by e.created_at) from entries e), '[]'::jsonb)));
+  delete from backups where backup_day < today - 60;
+  return jsonb_build_object('created', true, 'entries', cnt);
+end $$;
+
+create or replace function public.admin_list_backups(p_token text)
+returns table (id uuid, backup_day date, entry_count int, created_at timestamptz)
+language plpgsql security definer set search_path = public
+as $$
+begin
+  perform _require_session(p_token, 'admin');
+  return query select b.id, b.backup_day, b.entry_count, b.created_at from backups b order by b.backup_day desc;
+end $$;
+
+create or replace function public.admin_get_backup(p_token text, p_id uuid)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare d jsonb;
+begin
+  perform _require_session(p_token, 'admin');
+  select data into d from backups where id = p_id;
+  return d;
+end $$;
+
+-- ----------------------------------------------------------------- grants --
+revoke all on function
+  public._require_session(text, text) from public, anon, authenticated;
+
+grant execute on function
+  public.login(text, text),
+  public.logout(text),
+  public.change_own_pin(text, text),
+  public.get_rates(),
+  public.set_rates(text, text, numeric, numeric, numeric, numeric),
+  public.add_entry(text, text, int, numeric, int, text),
+  public.update_entry(text, uuid, int, numeric, int, text, boolean),
+  public.delete_entry(text, uuid),
+  public.list_entries(text, timestamptz, timestamptz, text),
+  public.admin_reset_staff_pin(text),
+  public.admin_audit(text, int),
+  public.admin_export_all(text),
+  public.admin_restore(text, jsonb),
+  public.ensure_daily_backup(text),
+  public.admin_list_backups(text),
+  public.admin_get_backup(text, uuid)
+to anon, authenticated;

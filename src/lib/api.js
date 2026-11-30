@@ -1,0 +1,69 @@
+import { createClient } from '@supabase/supabase-js';
+
+const url = import.meta.env.VITE_SUPABASE_URL;
+const key = import.meta.env.VITE_SUPABASE_ANON_KEY;
+
+export const configured = Boolean(url && key);
+const supabase = configured ? createClient(url, key, { auth: { persistSession: false } }) : null;
+
+// Friendly messages for the errors raised by supabase/schema.sql
+const MESSAGES = {
+  SESSION_EXPIRED: 'Your session has ended. Please enter the PIN again.',
+  ADMIN_ONLY: 'This needs the admin PIN.',
+  ADMIN_PIN_WRONG: 'Admin PIN is incorrect.',
+  ADMIN_LOCKED: 'Admin PIN is locked for 5 minutes after too many wrong tries.',
+  PIN_DEFAULT: 'You cannot use 0000. Choose a different PIN.',
+  PIN_FORMAT: 'PIN must be exactly 4 digits.',
+  BAD_RATE: 'Rates cannot be negative.',
+  BAD_QTY: 'Enter a quantity of 1 or more.',
+  NOT_FOUND: 'That record no longer exists.',
+};
+
+export class ApiError extends Error {
+  constructor(code, message) { super(message); this.code = code; }
+}
+
+export async function rpc(fn, args = {}) {
+  if (!supabase) throw new ApiError('NOT_CONFIGURED', 'The app is not connected to its database yet.');
+  const { data, error } = await supabase.rpc(fn, args);
+  if (error) {
+    const code = Object.keys(MESSAGES).find((c) => (error.message || '').includes(c));
+    throw new ApiError(code || 'ERROR', code ? MESSAGES[code] : error.message || 'Something went wrong.');
+  }
+  return data;
+}
+
+export const api = {
+  login: (role, pin) => rpc('login', { p_role: role, p_pin: pin }),
+  logout: (token) => rpc('logout', { p_token: token }),
+  changeOwnPin: (token, pin) => rpc('change_own_pin', { p_token: token, p_new_pin: pin }),
+  getRates: () => rpc('get_rates'),
+  setRates: (token, adminPin, r) =>
+    rpc('set_rates', {
+      p_token: token, p_admin_pin: adminPin,
+      p_print_bundle: r.print_bundle_price, p_print_single: r.print_single_price,
+      p_copy_bundle: r.copy_bundle_price, p_copy_single: r.copy_single_price,
+    }),
+  addEntry: (token, e) =>
+    rpc('add_entry', {
+      p_token: token, p_type: e.type, p_quantity: e.quantity,
+      p_final_price: e.final_price ?? null, p_waste: e.waste ?? 0, p_note: e.note ?? '',
+    }),
+  updateEntry: (token, id, e) =>
+    rpc('update_entry', {
+      p_token: token, p_id: id, p_quantity: e.quantity, p_final_price: e.final_price ?? null,
+      p_waste: e.waste ?? 0, p_note: e.note ?? '', p_recalculate: !!e.recalculate,
+    }),
+  deleteEntry: (token, id) => rpc('delete_entry', { p_token: token, p_id: id }),
+  listEntries: (token, from, to, type = null) =>
+    rpc('list_entries', { p_token: token, p_from: from, p_to: to, p_type: type }),
+  dailyBackup: (token) => rpc('ensure_daily_backup', { p_token: token }),
+  admin: {
+    resetStaffPin: (token) => rpc('admin_reset_staff_pin', { p_token: token }),
+    audit: (token, limit = 300) => rpc('admin_audit', { p_token: token, p_limit: limit }),
+    exportAll: (token) => rpc('admin_export_all', { p_token: token }),
+    restore: (token, data) => rpc('admin_restore', { p_token: token, p_data: data }),
+    listBackups: (token) => rpc('admin_list_backups', { p_token: token }),
+    getBackup: (token, id) => rpc('admin_get_backup', { p_token: token, p_id: id }),
+  },
+};

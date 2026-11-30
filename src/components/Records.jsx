@@ -1,0 +1,196 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { api } from '../lib/api.js';
+import { endOfDayISO, fmtDateTime, fmtTime, naira, startOfDayISO, ymd } from '../lib/format.js';
+import { summarise } from '../lib/summary.js';
+import { downloadFullCsv, downloadFullPdf } from '../lib/exports.js';
+import { useSession } from '../lib/session.jsx';
+import { useToast } from './Toast.jsx';
+import DateRange from './DateRange.jsx';
+import { calcPrice } from '../lib/pricing.js';
+
+function Modal({ children, onClose }) {
+  return (
+    <div className="fixed inset-0 z-[9000] bg-navy-950/60 flex items-end sm:items-center justify-center p-3" onClick={onClose}>
+      <div className="card p-5 w-full max-w-md pop max-h-[92vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>{children}</div>
+    </div>
+  );
+}
+
+function EditModal({ entry, rates, onClose, onSaved }) {
+  const { token } = useSession();
+  const toast = useToast();
+  const isPrint = entry.type === 'print';
+  const [qty, setQty] = useState(String(entry.quantity));
+  const [price, setPrice] = useState(String(Math.round(entry.final_price)));
+  const [waste, setWaste] = useState(String(entry.waste_sheets || 0));
+  const [note, setNote] = useState(entry.note || '');
+  const [busy, setBusy] = useState(false);
+  const [touchedPrice, setTouchedPrice] = useState(false);
+
+  const q = Math.floor(Number(qty)) || 0;
+  // When the quantity changes and the price hasn't been touched by hand, follow the rates.
+  const changedQty = q !== entry.quantity;
+  const suggested = calcPrice(entry.type, q, rates);
+
+  const save = async () => {
+    if (q < 1) { toast('Quantity must be at least 1.', 'err'); return; }
+    setBusy(true);
+    try {
+      // Price left alone after changing quantity: send null so the server recalculates.
+      const useCalc = changedQty && !touchedPrice;
+      await api.updateEntry(token, entry.id, {
+        quantity: q,
+        final_price: useCalc ? null : Number(price),
+        waste: Math.max(0, Math.floor(Number(waste)) || 0),
+        note,
+      });
+      toast('Entry updated.');
+      onSaved();
+    } catch (err) { toast(err.message, 'err'); } finally { setBusy(false); }
+  };
+
+  return (
+    <Modal onClose={onClose}>
+      <h2 className="h-serif text-xl mb-1">Edit {isPrint ? 'printing' : 'photocopy'} entry</h2>
+      <p className="text-xs text-mute mb-4">Saved {fmtDateTime(entry.created_at)}. Calculated price was {naira(entry.calculated_price)}.</p>
+      <div className="space-y-4">
+        <div>
+          <label className="label">{isPrint ? 'Pages' : 'Copies'}</label>
+          <input className="field" inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value.replace(/\D/g, ''))} />
+        </div>
+        <div>
+          <label className="label">Final price (\u20A6)</label>
+          <input className="field" inputMode="numeric"
+            value={changedQty && !touchedPrice ? String(suggested) : price}
+            onChange={(e) => { setTouchedPrice(true); setPrice(e.target.value.replace(/\D/g, '')); }} />
+          {changedQty && !touchedPrice && <p className="text-xs text-mute mt-1">Recalculated from the current rates. Type a price to override.</p>}
+        </div>
+        <div>
+          <label className="label">Waste (sheets)</label>
+          <input className="field" inputMode="numeric" value={waste} onChange={(e) => setWaste(e.target.value.replace(/\D/g, ''))} />
+        </div>
+        <div>
+          <label className="label">Note</label>
+          <input className="field !text-base" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} />
+        </div>
+        <div className="flex gap-3">
+          <button className="btn-ghost flex-1" onClick={onClose}>Cancel</button>
+          <button className="btn-gold flex-1" onClick={save} disabled={busy}>{busy ? 'Saving...' : 'Save changes'}</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function DeleteModal({ entry, onClose, onDeleted }) {
+  const { token } = useSession();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const del = async () => {
+    setBusy(true);
+    try { await api.deleteEntry(token, entry.id); toast('Entry deleted.'); onDeleted(); }
+    catch (err) { toast(err.message, 'err'); } finally { setBusy(false); }
+  };
+  return (
+    <Modal onClose={onClose}>
+      <h2 className="h-serif text-xl mb-2">Delete this entry?</h2>
+      <p className="text-sm text-mute mb-5">
+        {entry.type === 'print' ? 'Printing' : 'Photocopy'}, {entry.quantity} {entry.type === 'print' ? 'page(s)' : 'copy(ies)'}, {naira(entry.final_price)}, saved {fmtDateTime(entry.created_at)}.
+        A copy is kept in the admin audit trail.
+      </p>
+      <div className="flex gap-3">
+        <button className="btn-ghost flex-1" onClick={onClose}>Keep it</button>
+        <button className="btn-danger flex-1" onClick={del} disabled={busy}>{busy ? 'Deleting...' : 'Delete'}</button>
+      </div>
+    </Modal>
+  );
+}
+
+export function useEntries(from, to, refreshKey = 0) {
+  const { token, lock } = useSession();
+  const toast = useToast();
+  const [entries, setEntries] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      setEntries((await api.listEntries(token, startOfDayISO(from), endOfDayISO(to))) || []);
+    } catch (e) {
+      if (e.code === 'SESSION_EXPIRED') lock(); else toast(e.message, 'err');
+    } finally { setLoading(false); }
+  }, [token, from, to, lock, toast]);
+  useEffect(() => { load(); }, [load, refreshKey]);
+  return { entries, loading, reload: load };
+}
+
+export default function Records({ type, rates, refreshKey, onChanged }) {
+  const today = ymd();
+  const [range, setRange] = useState({ from: today, to: today });
+  const { entries, loading, reload } = useEntries(range.from, range.to, refreshKey);
+  const [editing, setEditing] = useState(null);
+  const [deleting, setDeleting] = useState(null);
+  const isPrint = type === 'print';
+  const rows = entries.filter((e) => e.type === type);
+  const s = summarise(rows);
+  const bucket = isPrint ? s.print : s.photocopy;
+  const changed = () => { setEditing(null); setDeleting(null); reload(); onChanged?.(); };
+
+  return (
+    <div className="space-y-4">
+      <DateRange {...range} onChange={setRange} />
+
+      <div className="card overflow-hidden">
+        <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="h-serif text-lg">{isPrint ? 'Printing' : 'Photocopy'} records</div>
+            <div className="text-xs text-mute">
+              {bucket.jobs} job(s), {bucket.qty} {isPrint ? 'page(s)' : 'copy(ies)'}, {s.waste} waste sheet(s), <b className="text-navy-900">{naira(bucket.amount)}</b>
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <button className="btn-ghost btn-sm" disabled={!entries.length} onClick={() => downloadFullCsv(entries, range.from, range.to)}>Excel/CSV</button>
+            <button className="btn-ghost btn-sm" disabled={!entries.length} onClick={() => downloadFullPdf(entries, range.from, range.to)}>PDF</button>
+          </div>
+        </div>
+        <p className="px-4 pb-2 text-[11px] text-mute">Downloads include every printing and photocopy entry in the selected dates.</p>
+
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[720px]">
+            <thead>
+              <tr>
+                <th>Time</th><th>{isPrint ? 'Pages' : 'Copies'}</th><th>Calculated</th><th>Final price</th><th>Adjusted</th><th>Waste</th><th>Note</th><th />
+              </tr>
+            </thead>
+            <tbody>
+              {loading && <tr><td colSpan={8} className="text-center text-mute py-8">Loading...</td></tr>}
+              {!loading && rows.length === 0 && <tr><td colSpan={8} className="text-center text-mute py-8">No {isPrint ? 'printing' : 'photocopy'} records for these dates.</td></tr>}
+              {rows.map((e) => (
+                <tr key={e.id}>
+                  <td className="whitespace-nowrap">
+                    <div className="font-semibold">{range.from === range.to ? fmtTime(e.created_at) : fmtDateTime(e.created_at)}</div>
+                    {e.edited && <div className="text-[11px] text-gold-600 font-bold">Edited {fmtTime(e.updated_at)}</div>}
+                  </td>
+                  <td className="font-bold">{e.quantity}</td>
+                  <td className={e.adjusted ? 'text-mute line-through' : ''}>{naira(e.calculated_price)}</td>
+                  <td className="font-extrabold text-navy-900">{naira(e.final_price)}</td>
+                  <td>{e.adjusted ? <span className="rounded-full bg-gold-100 text-gold-600 font-bold text-xs px-2 py-0.5">Adjusted</span> : <span className="text-mute">-</span>}</td>
+                  <td>{e.waste_sheets || <span className="text-mute">-</span>}</td>
+                  <td className="max-w-[200px] break-words">{e.note || <span className="text-mute">-</span>}</td>
+                  <td className="whitespace-nowrap">
+                    <div className="flex gap-1.5">
+                      <button className="btn-ghost btn-sm" onClick={() => setEditing(e)}>Edit</button>
+                      <button className="btn-sm btn rounded-lg bg-red-50 text-red-700 border border-red-200" onClick={() => setDeleting(e)}>Delete</button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {editing && <EditModal entry={editing} rates={rates} onClose={() => setEditing(null)} onSaved={changed} />}
+      {deleting && <DeleteModal entry={deleting} onClose={() => setDeleting(null)} onDeleted={changed} />}
+    </div>
+  );
+}
