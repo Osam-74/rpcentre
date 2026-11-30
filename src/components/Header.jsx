@@ -14,8 +14,14 @@ export default function Header({ right }) {
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {right}
-          <button onClick={lock} className="btn-gold btn-sm !py-2.5" title="Lock the app">
-            <span aria-hidden>{'\uD83D\uDD12'}</span> Lock
+          <button onClick={lock} title="Lock the app" aria-label="Lock the app"
+            className="group inline-flex items-center gap-2 rounded-full bg-white/10 hover:bg-white/20 active:scale-95 border border-white/25 backdrop-blur px-3.5 py-2 text-sm font-semibold text-white transition">
+            <svg viewBox="0 0 24 24" className="h-[18px] w-[18px] transition group-hover:text-gold-500" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="4.5" y="10.5" width="15" height="10" rx="2.5" />
+              <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" />
+              <circle cx="12" cy="15.5" r="1.2" fill="currentColor" stroke="none" />
+            </svg>
+            <span className="hidden sm:inline">Lock</span>
           </button>
         </div>
       </div>

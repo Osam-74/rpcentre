@@ -52,11 +52,10 @@ export default function EntryForm({ type, rates, onSaved }) {
 
       <div className="rounded-2xl bg-navy-50 border border-navy-800/10 p-4 text-center">
         <div className="text-[11px] font-bold uppercase tracking-wider text-mute">Price</div>
-        <div className={`font-serif text-4xl font-black ${adjusted ? 'text-gold-600' : 'text-navy-900'}`}>{naira(final || 0)}</div>
+        <div className={`font-serif text-4xl font-black text-navy-900`}>{naira(final || 0)}</div>
         {adjusted && (
           <div className="mt-1 text-sm text-mute">
-            <span className="inline-block rounded-full bg-gold-100 text-gold-600 font-bold text-xs px-2 py-0.5 mr-2">Adjusted</span>
-            Calculated: <span className="line-through">{naira(calc)}</span>
+            Standard price: <span className="line-through">{naira(calc)}</span>
           </div>
         )}
       </div>

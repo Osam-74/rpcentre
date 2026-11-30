@@ -8,12 +8,12 @@ Stack: React (Vite) + Tailwind CSS, Supabase (database), GitHub, Vercel.
 
 - **PIN pad** before anything loads. Default PIN `0000`, a change is forced on first login (0000 is not allowed again). 5 wrong tries lock the pad for 5 minutes. Auto-locks after 10 minutes idle. Lock button in the header.
 - **Printing** and **Photocopy** tabs, recorded and summarised separately.
-- Price fills in automatically and live. It can be overridden (marked **Adjusted**, with the original calculated price kept beside it).
+- Price fills in automatically and live. It can be overridden for a reduced price. Nothing labelled "Adjusted" is shown in the records table or in the downloads; a reduced price just shows the standard price faintly struck through under the final price. The audit trail in `/admin` still tracks it.
 - **Payment mode (Cash or Transfer)** on every entry. It can be corrected later when editing, shows in Records, and the Summary, home strip and downloads split the money into Cash and Transfer.
 - Optional **waste (sheets)** and **note** on every entry.
 - **Records**: filter by day or range, Edit and Delete (delete asks to confirm), "Edited" label with time.
 - **Summary**: jobs, pages/copies and amount for printing and photocopy, total waste, grand total.
-- **Downloads**: Full table and Summary table, each as Excel/CSV and PDF. PDFs carry the college name, section name and date range in the header.
+- **Downloads**: Full table and Summary table, each as Excel/CSV and PDF. PDFs carry the school logo, college name, section name and date range in the header (the logo is used in PDFs only, `src/assets/fce-iwo-logo.png`).
 - **Pricing bar** at the top. Editing rates needs the admin PIN. New rates apply to new entries only.
 - **Today so far** running total on the home screen.
 - **Admin shortcut**: on the staff PIN pad, tap the printer icon 5 times within 3 seconds to jump to the admin PIN pad (same idea as flo). You can also type `/admin` after the site address.

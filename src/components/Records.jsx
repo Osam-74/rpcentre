@@ -162,15 +162,15 @@ export default function Records({ type, rates, refreshKey, onChanged }) {
         <p className="px-4 pb-2 text-[11px] text-mute">Downloads include every printing and photocopy entry in the selected dates.</p>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[800px]">
+          <table className="w-full min-w-[640px]">
             <thead>
               <tr>
-                <th>Time</th><th>{isPrint ? 'Pages' : 'Copies'}</th><th>Calculated</th><th>Final price</th><th>Adjusted</th><th>Waste</th><th>Payment</th><th>Note</th><th />
+                <th>Time</th><th>{isPrint ? 'Pages' : 'Copies'}</th><th>Price</th><th>Waste</th><th>Payment</th><th>Note</th><th />
               </tr>
             </thead>
             <tbody>
-              {loading && <tr><td colSpan={9} className="text-center text-mute py-8">Loading...</td></tr>}
-              {!loading && rows.length === 0 && <tr><td colSpan={9} className="text-center text-mute py-8">No {isPrint ? 'printing' : 'photocopy'} records for these dates.</td></tr>}
+              {loading && <tr><td colSpan={7} className="text-center text-mute py-8">Loading...</td></tr>}
+              {!loading && rows.length === 0 && <tr><td colSpan={7} className="text-center text-mute py-8">No {isPrint ? 'printing' : 'photocopy'} records for these dates.</td></tr>}
               {rows.map((e) => (
                 <tr key={e.id}>
                   <td className="whitespace-nowrap">
@@ -178,9 +178,10 @@ export default function Records({ type, rates, refreshKey, onChanged }) {
                     {e.edited && <div className="text-[11px] text-gold-600 font-bold">Edited {fmtTime(e.updated_at)}</div>}
                   </td>
                   <td className="font-bold">{e.quantity}</td>
-                  <td className={e.adjusted ? 'text-mute line-through' : ''}>{naira(e.calculated_price)}</td>
-                  <td className="font-extrabold text-navy-900">{naira(e.final_price)}</td>
-                  <td>{e.adjusted ? <span className="rounded-full bg-gold-100 text-gold-600 font-bold text-xs px-2 py-0.5">Adjusted</span> : <span className="text-mute">-</span>}</td>
+                  <td className="whitespace-nowrap">
+                    <div className="font-extrabold text-navy-900">{naira(e.final_price)}</div>
+                    {e.adjusted && <div className="text-[10px] text-mute/70 line-through leading-tight">{naira(e.calculated_price)}</div>}
+                  </td>
                   <td>{e.waste_sheets || <span className="text-mute">-</span>}</td>
                   <td>
                     <span className={`rounded-full text-xs font-bold px-2 py-0.5 ${payOf(e) === 'transfer' ? 'bg-navy-100 text-navy-800' : 'bg-emerald-50 text-emerald-700'}`}>{payLabel(payOf(e))}</span>
