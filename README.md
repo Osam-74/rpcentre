@@ -16,6 +16,8 @@ Stack: React (Vite) + Tailwind CSS, Supabase (database), GitHub, Vercel.
 - **Downloads**: Full table and Summary table, each as Excel/CSV and PDF. PDFs carry the school logo, college name, section name and date range in the header (the logo is used in PDFs only, `src/assets/fce-iwo-logo.png`).
 - **Pricing bar** at the top. Editing rates needs the admin PIN. New rates apply to new entries only.
 - **Today so far** running total on the home screen.
+- **Named staff.** In the admin area, add each staff member with a name and a temporary 4-digit PIN (not 0000, and not one already in use). They log in with their own PIN, see "Welcome, name", choose their own PIN on first login, and their name stays in the header. Every entry records who logged it (shown as "By" in Records and "Logged by" in the CSV/PDF; the Summary adds a by-staff split when more than one person worked). Admin can rename, reset a PIN (new temporary PIN) or remove a person (their PIN stops working, their past entries keep the name) and restore them.
+- **Install as an app.** Works as a PWA: an **Install** button (Android and desktop Chrome/Edge) or a short "Share, Add to Home Screen" guide (iPhone Safari). Opens full-screen from the home screen. Records are always read live; only the app shell is kept for offline opening.
 - **Admin shortcut**: on the staff PIN pad, tap the printer icon 5 times within 3 seconds to jump to the admin PIN pad (same idea as flo). You can also type `/admin` after the site address.
 - **Admin area** at `/admin` with its own PIN (also forced to change): reset the staff PIN, change the admin PIN, edit rates, audit trail (every edit/delete), export/restore backups, and automatic daily backups.
 
@@ -73,13 +75,13 @@ npm test                 # pricing tables + database rules
 
 ## Tests
 
-`npm test` runs 43 tests:
+`npm test` runs 53 tests:
 - Every row of the pricing tables in the brief (printing 1-5 pages, photocopy 1-7 copies), plus rates not being hard-coded.
 - The real `supabase/schema.sql` on an in-memory Postgres: login, forced PIN change, 0000 refusal, 5-try lockout, hashed PINs, server-side pricing, override/Adjusted, edit and delete with audit rows, rate changes needing the admin PIN, staff PIN reset, export/restore, daily backup, and that the anon role cannot read tables.
 
 ## Upgrading an existing database
 
-Already ran the first version of `schema.sql`? Just paste the new `supabase/schema.sql` into the SQL Editor and Run it again. It adds the payment column (old records become Cash), keeps all records and PINs, and is safe to run more than once.
+Already ran an earlier `schema.sql`? Paste the new `supabase/schema.sql` into the SQL Editor and Run it again. It keeps all records and PINs and is safe to run more than once. It adds the payment column (old records become Cash) and the staff table: your current staff PIN becomes a staff member called **Staff** (same PIN, no forced change), which you can rename in the admin area. Old entries show "-" under By.
 
 ## Notes
 

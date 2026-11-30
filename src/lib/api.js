@@ -18,6 +18,9 @@ const MESSAGES = {
   BAD_QTY: 'Enter a quantity of 1 or more.',
   BAD_PAYMENT: 'Choose Cash or Transfer.',
   NOT_FOUND: 'That record no longer exists.',
+  PIN_TAKEN: 'Another staff member already uses that PIN. Choose a different one.',
+  NAME_TAKEN: 'A staff member with that name already exists.',
+  BAD_NAME: 'Enter a name (1 to 40 characters).',
 };
 
 export class ApiError extends Error {
@@ -62,7 +65,11 @@ export const api = {
     rpc('list_entries', { p_token: token, p_from: from, p_to: to, p_type: type }),
   dailyBackup: (token) => rpc('ensure_daily_backup', { p_token: token }),
   admin: {
-    resetStaffPin: (token) => rpc('admin_reset_staff_pin', { p_token: token }),
+    listStaff: (token) => rpc('admin_list_staff', { p_token: token }),
+    addStaff: (token, name, tempPin) => rpc('admin_add_staff', { p_token: token, p_name: name, p_temp_pin: tempPin }),
+    renameStaff: (token, id, name) => rpc('admin_rename_staff', { p_token: token, p_id: id, p_name: name }),
+    resetStaffPin: (token, id, tempPin) => rpc('admin_reset_staff_pin', { p_token: token, p_id: id, p_temp_pin: tempPin }),
+    setStaffActive: (token, id, active) => rpc('admin_set_staff_active', { p_token: token, p_id: id, p_active: active }),
     audit: (token, limit = 300) => rpc('admin_audit', { p_token: token, p_limit: limit }),
     exportAll: (token) => rpc('admin_export_all', { p_token: token }),
     restore: (token, data) => rpc('admin_restore', { p_token: token, p_data: data }),

@@ -188,10 +188,13 @@ describe('rates and admin', () => {
     await call('set_rates', [staff, '7310', 150, 100, 100, 50]);
   });
 
-  it('admin can reset the staff PIN; next login forces a change again', async () => {
+  it('admin can reset a staff PIN to a temporary one; next login forces a change again', async () => {
     const adm = (await call('login', ['admin', '7310'])).token;
-    await call('admin_reset_staff_pin', [adm]);
-    const r = await call('login', ['staff', '0000']);
+    const list = await q('select * from public.admin_list_staff($1)', [adm]);
+    const legacy = list.find((x) => x.name === 'Staff');
+    await expect(call('admin_reset_staff_pin', [adm, legacy.id, '0000'])).rejects.toThrow(/PIN_DEFAULT/);
+    await call('admin_reset_staff_pin', [adm, legacy.id, '5566']);
+    const r = await call('login', ['staff', '5566']);
     expect(r.ok).toBe(true);
     expect(r.must_change).toBe(true);
     await call('change_own_pin', [r.token, '4821']);
@@ -239,5 +242,96 @@ describe('rates and admin', () => {
     await expect(db.query('select * from settings')).rejects.toThrow();
     await expect(db.query('select * from entries')).rejects.toThrow();
     await db.exec('reset role');
+  });
+});
+
+describe('named staff', () => {
+  let adm;
+  beforeAll(async () => { adm = (await call('login', ['admin', '7310'])).token; });
+
+  it('the old shared staff PIN was carried over as a staff member called Staff', async () => {
+    const r = await call('login', ['staff', '4821']);
+    expect(r.ok).toBe(true);
+    expect(r.staff_name).toBe('Staff');
+    expect(r.must_change).toBe(false);
+  });
+
+  it('only the admin can add staff, with a valid temporary PIN', async () => {
+    const st = (await call('login', ['staff', '4821'])).token;
+    await expect(call('admin_add_staff', [st, 'Ada', '1357'])).rejects.toThrow(/ADMIN_ONLY/);
+    await expect(call('admin_add_staff', [adm, 'Ada', '0000'])).rejects.toThrow(/PIN_DEFAULT/);
+    await expect(call('admin_add_staff', [adm, 'Ada', '12'])).rejects.toThrow(/PIN_FORMAT/);
+    await expect(call('admin_add_staff', [adm, '   ', '1357'])).rejects.toThrow(/BAD_NAME/);
+    await expect(call('admin_add_staff', [adm, 'Ada', '4821'])).rejects.toThrow(/PIN_TAKEN/);
+    const r = await call('admin_add_staff', [adm, 'Ada Okafor', '1357']);
+    expect(r.ok).toBe(true);
+    await expect(call('admin_add_staff', [adm, 'ada okafor', '2468'])).rejects.toThrow(/NAME_TAKEN/);
+  });
+
+  it('a new staff member logs in with their own PIN, sees their name and is forced to change it', async () => {
+    const r = await call('login', ['staff', '1357']);
+    expect(r.ok).toBe(true);
+    expect(r.staff_name).toBe('Ada Okafor');
+    expect(r.must_change).toBe(true);
+    await expect(call('change_own_pin', [r.token, '0000'])).rejects.toThrow(/PIN_DEFAULT/);
+    await expect(call('change_own_pin', [r.token, '4821'])).rejects.toThrow(/PIN_TAKEN/);
+    await call('change_own_pin', [r.token, '2468']);
+    expect((await call('login', ['staff', '1357'])).ok).toBe(false);
+    const again = await call('login', ['staff', '2468']);
+    expect(again.ok).toBe(true);
+    expect(again.must_change).toBe(false);
+    expect((await call('whoami', [again.token])).staff_name).toBe('Ada Okafor');
+  });
+
+  it('every entry records who logged it, and the name survives a rename or removal', async () => {
+    const ada = (await call('login', ['staff', '2468'])).token;
+    const bola = (await call('admin_add_staff', [adm, 'Bola', '9753'])).id;
+    const e1 = await call('add_entry', [ada, 'print', 3, null, 0, null, 'cash']);
+    expect(e1.staff_name).toBe('Ada Okafor');
+    const bt = (await call('login', ['staff', '9753'])).token;
+    await call('change_own_pin', [bt, '1122']);
+    const e2 = await call('add_entry', [bt, 'photocopy', 3, null, 0, null, 'transfer']);
+    expect(e2.staff_name).toBe('Bola');
+    await call('admin_rename_staff', [adm, bola, 'Bola Ade']);
+    expect((await one('select staff_name from entries where id = $1', [e2.id])).staff_name).toBe('Bola');
+    expect((await call('whoami', [bt])).staff_name).toBe('Bola Ade');
+    await call('admin_set_staff_active', [adm, bola, false]);
+    expect((await call('login', ['staff', '1122'])).ok).toBe(false);
+    await expect(call('add_entry', [bt, 'print', 1, null, 0, null, 'cash'])).rejects.toThrow(/SESSION_EXPIRED/);
+    expect((await one('select staff_name from entries where id = $1', [e2.id])).staff_name).toBe('Bola');
+    // a removed person's PIN can be reused and they can be restored
+    await call('admin_add_staff', [adm, 'Chika', '1122']);
+    await expect(call('admin_set_staff_active', [adm, bola, true])).resolves.toBeTruthy();
+  });
+
+  it('listing shows entry counts; reset needs the admin and a free temporary PIN', async () => {
+    const list = await q('select * from public.admin_list_staff($1)', [adm]);
+    const ada = list.find((x) => x.name === 'Ada Okafor');
+    expect(Number(ada.entry_count)).toBe(1);
+    const st = (await call('login', ['staff', '4821'])).token;
+    await expect(call('admin_reset_staff_pin', [st, ada.id, '3344'])).rejects.toThrow(/ADMIN_ONLY/);
+    await expect(call('admin_reset_staff_pin', [adm, ada.id, '4821'])).rejects.toThrow(/PIN_TAKEN/);
+    await call('admin_reset_staff_pin', [adm, ada.id, '3344']);
+    const r = await call('login', ['staff', '3344']);
+    expect(r.must_change).toBe(true);
+    expect(r.staff_name).toBe('Ada Okafor');
+  });
+
+  it('staff changes are in the audit trail and PIN hashes are never exposed', async () => {
+    const audit = await q('select * from public.admin_audit($1, 100)', [adm]);
+    expect(audit.map((a) => a.action)).toEqual(expect.arrayContaining(['staff_add', 'staff_rename', 'staff_remove', 'pin_reset']));
+    const list = await q('select * from public.admin_list_staff($1)', [adm]);
+    expect(JSON.stringify(list)).not.toMatch(/\$2[aby]\$/);
+    await db.exec('set role anon');
+    await expect(db.query('select * from staff')).rejects.toThrow();
+    await db.exec('reset role');
+  });
+
+  it('restoring a backup keeps who logged each entry', async () => {
+    const dump = await call('admin_export_all', [adm]);
+    const mine = dump.entries.find((x) => x.staff_name === 'Ada Okafor');
+    await db.query('delete from entries where id = $1', [mine.id]);
+    await call('admin_restore', [adm, dump]);
+    expect((await one('select staff_name from entries where id = $1', [mine.id])).staff_name).toBe('Ada Okafor');
   });
 });

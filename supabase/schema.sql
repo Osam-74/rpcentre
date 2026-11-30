@@ -86,13 +86,32 @@ create table if not exists public.backups (
   created_at  timestamptz not null default now()
 );
 
+-- Named staff. Each person has their own PIN (unique among active staff) so the app
+-- knows who is logging in. Added by the admin in the Admin area.
+create table if not exists public.staff (
+  id           uuid primary key default gen_random_uuid(),
+  name         text not null check (char_length(trim(name)) between 1 and 40),
+  pin_hash     text not null,
+  pin_changed  boolean not null default false,
+  active       boolean not null default true,
+  created_at   timestamptz not null default now()
+);
+
+alter table public.sessions add column if not exists staff_id   uuid;
+alter table public.sessions add column if not exists staff_name text;
+-- Who logged each entry. The name is copied onto the entry so old records keep it
+-- even if the person is renamed or removed later.
+alter table public.entries  add column if not exists staff_id   uuid;
+alter table public.entries  add column if not exists staff_name text;
+
 alter table public.settings  enable row level security;
 alter table public.entries   enable row level security;
 alter table public.audit_log enable row level security;
 alter table public.sessions  enable row level security;
 alter table public.backups   enable row level security;
+alter table public.staff     enable row level security;
 -- (no policies on purpose: direct access is denied for anon / authenticated)
-revoke all on public.settings, public.entries, public.audit_log, public.sessions, public.backups from anon, authenticated;
+revoke all on public.settings, public.entries, public.audit_log, public.sessions, public.backups, public.staff from anon, authenticated;
 
 -- Seed the single settings row with default PIN 0000 for staff and admin.
 insert into public.settings (id, staff_pin_hash, admin_pin_hash)
@@ -100,6 +119,13 @@ values (1,
         extensions.crypt('0000', extensions.gen_salt('bf')),
         extensions.crypt('0000', extensions.gen_salt('bf')))
 on conflict (id) do nothing;
+
+-- One-time carry-over: the old single shared staff PIN becomes a staff member called "Staff".
+insert into public.staff (name, pin_hash, pin_changed)
+select 'Staff', s.staff_pin_hash, s.staff_pin_changed
+  from public.settings s
+ where s.id = 1 and not exists (select 1 from public.staff);
+
 
 -- --------------------------------------------------------------- helpers ---
 create or replace function public._require_session(p_token text, p_role text)
@@ -118,21 +144,24 @@ begin
 end $$;
 
 -- ----------------------------------------------------------------- login ---
--- Returns: ok, token, must_change, locked_seconds, attempts_left
+-- Returns: ok, token, must_change, staff_name, locked_seconds, attempts_left
+-- Staff are recognised by their own 4-digit PIN. Wrong tries are counted for the whole
+-- staff pad (we cannot know who was trying), 5 wrong tries lock it for 5 minutes.
+drop function if exists public.login(text, text);
 create or replace function public.login(p_role text, p_pin text)
 returns jsonb
 language plpgsql security definer set search_path = public, extensions
 as $$
 declare
-  s settings%rowtype;
+  s settings%rowtype; st staff%rowtype;
   v_hash text; v_failed int; v_locked timestamptz; v_changed boolean;
-  v_token text;
+  v_token text; v_ok boolean := false;
 begin
   if p_role not in ('staff', 'admin') then raise exception 'BAD_ROLE'; end if;
   select * into s from settings where id = 1;
 
   if p_role = 'staff' then
-    v_hash := s.staff_pin_hash; v_failed := s.staff_failed; v_locked := s.staff_locked_until; v_changed := s.staff_pin_changed;
+    v_failed := s.staff_failed; v_locked := s.staff_locked_until;
   else
     v_hash := s.admin_pin_hash; v_failed := s.admin_failed; v_locked := s.admin_locked_until; v_changed := s.admin_pin_changed;
   end if;
@@ -141,7 +170,15 @@ begin
     return jsonb_build_object('ok', false, 'locked_seconds', ceil(extract(epoch from (v_locked - now())))::int);
   end if;
 
-  if extensions.crypt(p_pin, v_hash) = v_hash then
+  if p_role = 'staff' then
+    select * into st from staff where active and extensions.crypt(p_pin, pin_hash) = pin_hash limit 1;
+    v_ok := found;
+    v_changed := st.pin_changed;
+  else
+    v_ok := extensions.crypt(p_pin, v_hash) = v_hash;
+  end if;
+
+  if v_ok then
     if p_role = 'staff' then
       update settings set staff_failed = 0, staff_locked_until = null where id = 1;
     else
@@ -149,9 +186,11 @@ begin
     end if;
     delete from sessions where expires_at < now();
     v_token := encode(extensions.gen_random_bytes(32), 'hex');
-    insert into sessions (token, role, expires_at)
-      values (v_token, p_role, now() + case when p_role = 'admin' then interval '30 minutes' else interval '12 hours' end);
-    return jsonb_build_object('ok', true, 'token', v_token, 'must_change', not v_changed);
+    insert into sessions (token, role, expires_at, staff_id, staff_name)
+      values (v_token, p_role, now() + case when p_role = 'admin' then interval '30 minutes' else interval '12 hours' end,
+              case when p_role = 'staff' then st.id end, case when p_role = 'staff' then st.name end);
+    return jsonb_build_object('ok', true, 'token', v_token, 'must_change', not v_changed,
+                              'staff_name', case when p_role = 'staff' then st.name end);
   end if;
 
   v_failed := v_failed + 1;
@@ -177,20 +216,23 @@ returns void language sql security definer set search_path = public as $$
 $$;
 
 -- Forced first-time change (also used for normal "change PIN").
--- Needs the current session. Refuses 0000 and non 4-digit values.
+-- Needs the current session. Refuses 0000, non 4-digit values and, for staff, a PIN
+-- another active staff member already uses (the PIN is what identifies the person).
 create or replace function public.change_own_pin(p_token text, p_new_pin text)
 returns jsonb
 language plpgsql security definer set search_path = public, extensions
 as $$
-declare r text;
+declare r text; v_staff uuid;
 begin
-  select role into r from sessions where token = p_token and expires_at > now();
+  select role, staff_id into r, v_staff from sessions where token = p_token and expires_at > now();
   if r is null then raise exception 'SESSION_EXPIRED'; end if;
   if p_new_pin !~ '^[0-9]{4}$' then raise exception 'PIN_FORMAT'; end if;
   if p_new_pin = '0000' then raise exception 'PIN_DEFAULT'; end if;
   if r = 'staff' then
-    update settings set staff_pin_hash = extensions.crypt(p_new_pin, extensions.gen_salt('bf')),
-                        staff_pin_changed = true, updated_at = now() where id = 1;
+    if exists (select 1 from staff where active and id <> v_staff and extensions.crypt(p_new_pin, pin_hash) = pin_hash) then
+      raise exception 'PIN_TAKEN';
+    end if;
+    update staff set pin_hash = extensions.crypt(p_new_pin, extensions.gen_salt('bf')), pin_changed = true where id = v_staff;
   else
     update settings set admin_pin_hash = extensions.crypt(p_new_pin, extensions.gen_salt('bf')),
                         admin_pin_changed = true, updated_at = now() where id = 1;
@@ -248,9 +290,10 @@ create or replace function public.add_entry(
 returns jsonb
 language plpgsql security definer set search_path = public
 as $$
-declare s settings%rowtype; calc numeric; row_ entries%rowtype;
+declare s settings%rowtype; calc numeric; row_ entries%rowtype; v_sid uuid; v_sname text;
 begin
   perform _require_session(p_token, 'staff');
+  select staff_id, staff_name into v_sid, v_sname from sessions where token = p_token;
   if p_type not in ('print', 'photocopy') then raise exception 'BAD_TYPE'; end if;
   if p_payment_mode not in ('cash', 'transfer') then raise exception 'BAD_PAYMENT'; end if;
   if p_quantity is null or p_quantity < 1 then raise exception 'BAD_QTY'; end if;
@@ -261,9 +304,9 @@ begin
   else
     calc := (p_quantity / 3) * s.copy_bundle_price + (p_quantity % 3) * s.copy_single_price;
   end if;
-  insert into entries (type, quantity, calculated_price, final_price, adjusted, waste_sheets, note, payment_mode)
+  insert into entries (type, quantity, calculated_price, final_price, adjusted, waste_sheets, note, payment_mode, staff_id, staff_name)
   values (p_type, p_quantity, calc, coalesce(p_final_price, calc),
-          coalesce(p_final_price, calc) <> calc, coalesce(p_waste, 0), nullif(trim(coalesce(p_note, '')), ''), p_payment_mode)
+          coalesce(p_final_price, calc) <> calc, coalesce(p_waste, 0), nullif(trim(coalesce(p_note, '')), ''), p_payment_mode, v_sid, v_sname)
   returning * into row_;
   return to_jsonb(row_);
 end $$;
@@ -337,19 +380,99 @@ begin
     order by created_at desc;
 end $$;
 
+-- Name of the person behind a session (for the welcome message).
+create or replace function public.whoami(p_token text)
+returns jsonb language sql security definer set search_path = public as $$
+  select jsonb_build_object('role', role, 'staff_name', staff_name)
+    from sessions where token = p_token and expires_at > now();
+$$;
+
 -- ----------------------------------------------------------------- admin ---
--- Reset the staff PIN back to 0000; next staff login forces a change again.
-create or replace function public.admin_reset_staff_pin(p_token text)
-returns jsonb
-language plpgsql security definer set search_path = public, extensions
+-- Staff management (admin only). A new staff member gets a temporary 4-digit PIN chosen by
+-- the admin (not 0000, and not one already used) and must change it on first login.
+drop function if exists public.admin_reset_staff_pin(text);
+
+create or replace function public.admin_list_staff(p_token text)
+returns table (id uuid, name text, pin_changed boolean, active boolean, created_at timestamptz, entry_count bigint)
+language plpgsql security definer set search_path = public
 as $$
 begin
   perform _require_session(p_token, 'admin');
-  update settings set staff_pin_hash = extensions.crypt('0000', extensions.gen_salt('bf')),
-                      staff_pin_changed = false, staff_failed = 0, staff_locked_until = null,
-                      updated_at = now() where id = 1;
-  delete from sessions where role = 'staff';
-  insert into audit_log (action, after) values ('pin_reset', jsonb_build_object('target', 'staff'));
+  return query
+    select st.id, st.name, st.pin_changed, st.active, st.created_at,
+           (select count(*) from entries e where e.staff_id = st.id)
+      from staff st order by st.active desc, lower(st.name);
+end $$;
+
+create or replace function public.admin_add_staff(p_token text, p_name text, p_temp_pin text)
+returns jsonb
+language plpgsql security definer set search_path = public, extensions
+as $$
+declare v_name text := trim(coalesce(p_name, '')); v_id uuid;
+begin
+  perform _require_session(p_token, 'admin');
+  if char_length(v_name) < 1 or char_length(v_name) > 40 then raise exception 'BAD_NAME'; end if;
+  if p_temp_pin !~ '^[0-9]{4}$' then raise exception 'PIN_FORMAT'; end if;
+  if p_temp_pin = '0000' then raise exception 'PIN_DEFAULT'; end if;
+  if exists (select 1 from staff where active and lower(name) = lower(v_name)) then raise exception 'NAME_TAKEN'; end if;
+  if exists (select 1 from staff where active and extensions.crypt(p_temp_pin, pin_hash) = pin_hash) then raise exception 'PIN_TAKEN'; end if;
+  insert into staff (name, pin_hash, pin_changed)
+  values (v_name, extensions.crypt(p_temp_pin, extensions.gen_salt('bf')), false) returning id into v_id;
+  insert into audit_log (action, after) values ('staff_add', jsonb_build_object('name', v_name));
+  return jsonb_build_object('ok', true, 'id', v_id);
+end $$;
+
+create or replace function public.admin_rename_staff(p_token text, p_id uuid, p_name text)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare v_name text := trim(coalesce(p_name, '')); old_ text;
+begin
+  perform _require_session(p_token, 'admin');
+  if char_length(v_name) < 1 or char_length(v_name) > 40 then raise exception 'BAD_NAME'; end if;
+  select name into old_ from staff where id = p_id;
+  if old_ is null then raise exception 'NOT_FOUND'; end if;
+  if exists (select 1 from staff where active and id <> p_id and lower(name) = lower(v_name)) then raise exception 'NAME_TAKEN'; end if;
+  update staff set name = v_name where id = p_id;
+  update sessions set staff_name = v_name where staff_id = p_id;
+  insert into audit_log (action, before, after) values ('staff_rename', jsonb_build_object('name', old_), jsonb_build_object('name', v_name));
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Reset one person's PIN to a new temporary PIN chosen by the admin. They must change it at next login.
+create or replace function public.admin_reset_staff_pin(p_token text, p_id uuid, p_temp_pin text)
+returns jsonb
+language plpgsql security definer set search_path = public, extensions
+as $$
+declare v_name text;
+begin
+  perform _require_session(p_token, 'admin');
+  select name into v_name from staff where id = p_id and active;
+  if v_name is null then raise exception 'NOT_FOUND'; end if;
+  if p_temp_pin !~ '^[0-9]{4}$' then raise exception 'PIN_FORMAT'; end if;
+  if p_temp_pin = '0000' then raise exception 'PIN_DEFAULT'; end if;
+  if exists (select 1 from staff where active and id <> p_id and extensions.crypt(p_temp_pin, pin_hash) = pin_hash) then raise exception 'PIN_TAKEN'; end if;
+  update staff set pin_hash = extensions.crypt(p_temp_pin, extensions.gen_salt('bf')), pin_changed = false where id = p_id;
+  update settings set staff_failed = 0, staff_locked_until = null, updated_at = now() where id = 1;
+  delete from sessions where staff_id = p_id;
+  insert into audit_log (action, after) values ('pin_reset', jsonb_build_object('target', 'staff', 'name', v_name));
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Remove = deactivate (their PIN stops working at once). Their past entries keep their name.
+create or replace function public.admin_set_staff_active(p_token text, p_id uuid, p_active boolean)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare v_name text;
+begin
+  perform _require_session(p_token, 'admin');
+  select name into v_name from staff where id = p_id;
+  if v_name is null then raise exception 'NOT_FOUND'; end if;
+  if p_active and exists (select 1 from staff where active and id <> p_id and lower(name) = lower(v_name)) then raise exception 'NAME_TAKEN'; end if;
+  update staff set active = p_active where id = p_id;
+  if not p_active then delete from sessions where staff_id = p_id; end if;
+  insert into audit_log (action, after) values (case when p_active then 'staff_restore' else 'staff_remove' end, jsonb_build_object('name', v_name));
   return jsonb_build_object('ok', true);
 end $$;
 
@@ -384,12 +507,12 @@ declare n int := 0; e jsonb;
 begin
   perform _require_session(p_token, 'admin');
   for e in select * from jsonb_array_elements(coalesce(p_data -> 'entries', '[]'::jsonb)) loop
-    insert into entries (id, type, quantity, calculated_price, final_price, adjusted, waste_sheets, note, created_at, updated_at, edited, payment_mode)
+    insert into entries (id, type, quantity, calculated_price, final_price, adjusted, waste_sheets, note, created_at, updated_at, edited, payment_mode, staff_name)
     values ((e ->> 'id')::uuid, e ->> 'type', (e ->> 'quantity')::int, (e ->> 'calculated_price')::numeric,
             (e ->> 'final_price')::numeric, coalesce((e ->> 'adjusted')::boolean, false),
             coalesce((e ->> 'waste_sheets')::int, 0), e ->> 'note',
             coalesce((e ->> 'created_at')::timestamptz, now()), coalesce((e ->> 'updated_at')::timestamptz, now()),
-            coalesce((e ->> 'edited')::boolean, false), coalesce(nullif(e ->> 'payment_mode', ''), 'cash'))
+            coalesce((e ->> 'edited')::boolean, false), coalesce(nullif(e ->> 'payment_mode', ''), 'cash'), nullif(e ->> 'staff_name', ''))
     on conflict (id) do nothing;
     if found then n := n + 1; end if;
   end loop;
@@ -451,7 +574,12 @@ grant execute on function
   public.update_entry(text, uuid, int, numeric, int, text, boolean, text),
   public.delete_entry(text, uuid),
   public.list_entries(text, timestamptz, timestamptz, text),
-  public.admin_reset_staff_pin(text),
+  public.admin_list_staff(text),
+  public.admin_add_staff(text, text, text),
+  public.admin_rename_staff(text, uuid, text),
+  public.admin_reset_staff_pin(text, uuid, text),
+  public.admin_set_staff_active(text, uuid, boolean),
+  public.whoami(text),
   public.admin_audit(text, int),
   public.admin_export_all(text),
   public.admin_restore(text, jsonb),

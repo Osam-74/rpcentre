@@ -2,7 +2,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { toCsv, downloadBlob } from './csv.js';
 import { nairaPdf, fmtDateTime, rangeLabel } from './format.js';
-import { summarise, payOf, payLabel } from './summary.js';
+import { summarise, summariseByStaff, byName, payOf, payLabel } from './summary.js';
 import logoUrl from '../assets/fce-iwo-logo.png';
 
 export const COLLEGE = 'Federal College of Education, Iwo';
@@ -79,24 +79,25 @@ export function fullRows(entries) {
     Number(e.final_price),
     Number(e.waste_sheets) || 0,
     payLabel(payOf(e)),
+    byName(e),
     e.note || '',
   ]);
 }
 
 export function fullCsv(entries) {
-  const head = ['Date and time', 'Type', 'Pages / Copies', 'Calculated price (NGN)', 'Final price (NGN)', 'Waste (sheets)', 'Payment', 'Note'];
+  const head = ['Date and time', 'Type', 'Pages / Copies', 'Calculated price (NGN)', 'Final price (NGN)', 'Waste (sheets)', 'Payment', 'Logged by', 'Note'];
   const s = summarise(entries);
   const rows = [
     [COLLEGE], [SECTION], [],
     head,
     ...fullRows(entries),
     [],
-    ['Total printing', '', s.print.qty, '', s.print.amount, '', '', ''],
-    ['Total photocopy', '', s.photocopy.qty, '', s.photocopy.amount, '', '', ''],
-    ['Total waste (sheets)', '', '', '', '', s.waste, '', ''],
-    ['Total cash', '', '', '', s.cash, '', 'Cash', ''],
-    ['Total transfer', '', '', '', s.transfer, '', 'Transfer', ''],
-    ['Grand total', '', '', '', s.grand, '', '', ''],
+    ['Total printing', '', s.print.qty, '', s.print.amount, '', '', '', ''],
+    ['Total photocopy', '', s.photocopy.qty, '', s.photocopy.amount, '', '', '', ''],
+    ['Total waste (sheets)', '', '', '', '', s.waste, '', '', ''],
+    ['Total cash', '', '', '', s.cash, '', 'Cash', '', ''],
+    ['Total transfer', '', '', '', s.transfer, '', 'Transfer', '', ''],
+    ['Grand total', '', '', '', s.grand, '', '', '', ''],
   ];
   return toCsv(rows);
 }
@@ -111,15 +112,15 @@ export async function downloadFullPdf(entries, from, to) {
   const s = summarise(entries);
   autoTable(doc, {
     startY: 40,
-    head: [['Date and time', 'Type', 'Pages / Copies', 'Calculated', 'Final price', 'Waste', 'Payment', 'Note']],
-    body: fullRows(entries).map((r) => [r[0], r[1], r[2], nairaPdf(r[3]), nairaPdf(r[4]), r[5], r[6], r[7]]),
+    head: [['Date and time', 'Type', 'Pages / Copies', 'Calculated', 'Final price', 'Waste', 'Payment', 'Logged by', 'Note']],
+    body: fullRows(entries).map((r) => [r[0], r[1], r[2], nairaPdf(r[3]), nairaPdf(r[4]), r[5], r[6], r[7], r[8]]),
     foot: [
-      ['Printing total', '', s.print.qty, '', nairaPdf(s.print.amount), '', '', ''],
-      ['Photocopy total', '', s.photocopy.qty, '', nairaPdf(s.photocopy.amount), '', '', ''],
-      ['Waste (sheets)', '', '', '', '', s.waste, '', ''],
-      ['Cash total', '', '', '', nairaPdf(s.cash), '', 'Cash', ''],
-      ['Transfer total', '', '', '', nairaPdf(s.transfer), '', 'Transfer', ''],
-      ['Grand total', '', '', '', nairaPdf(s.grand), '', '', ''],
+      ['Printing total', '', s.print.qty, '', nairaPdf(s.print.amount), '', '', '', ''],
+      ['Photocopy total', '', s.photocopy.qty, '', nairaPdf(s.photocopy.amount), '', '', '', ''],
+      ['Waste (sheets)', '', '', '', '', s.waste, '', '', ''],
+      ['Cash total', '', '', '', nairaPdf(s.cash), '', 'Cash', '', ''],
+      ['Transfer total', '', '', '', nairaPdf(s.transfer), '', 'Transfer', '', ''],
+      ['Grand total', '', '', '', nairaPdf(s.grand), '', '', '', ''],
     ],
     showFoot: 'lastPage',
     styles: { fontSize: 8.5, cellPadding: 2.2 },
@@ -141,6 +142,13 @@ function summaryRows(s) {
   ];
 }
 
+// Only shown when more than one person logged entries in the period.
+function staffCsvRows(entries) {
+  const st = summariseByStaff(entries);
+  if (st.length < 2) return [];
+  return [[], ['Logged by', 'Jobs', '', 'Amount (NGN)'], ...st.map((r) => [r.name, r.jobs, '', r.amount])];
+}
+
 export function summaryCsv(entries, from, to) {
   const s = summarise(entries);
   return toCsv([
@@ -153,6 +161,7 @@ export function summaryCsv(entries, from, to) {
     ['Payment mode', '', '', 'Amount (NGN)'],
     ['Cash', '', '', s.cash],
     ['Transfer', '', '', s.transfer],
+    ...staffCsvRows(entries),
     [],
     ['Grand total', s.print.jobs + s.photocopy.jobs, s.print.qty + s.photocopy.qty, s.grand],
   ]);
@@ -175,6 +184,7 @@ export async function downloadSummaryPdf(entries, from, to) {
       ['Total waste (sheets)', '', s.waste, ''],
       ['Cash', '', '', nairaPdf(s.cash)],
       ['Transfer', '', '', nairaPdf(s.transfer)],
+      ...(summariseByStaff(entries).length > 1 ? summariseByStaff(entries).map((r) => [`Logged by ${r.name}`, r.jobs, '', nairaPdf(r.amount)]) : []),
       ['Grand total', s.print.jobs + s.photocopy.jobs, s.print.qty + s.photocopy.qty, nairaPdf(s.grand)],
     ],
     showFoot: 'lastPage',

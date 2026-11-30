@@ -1,7 +1,8 @@
 import { secretTapDetector } from './secretTap.js';
 import { describe, it, expect } from 'vitest';
 import { printPrice, copyPrice, DEFAULT_RATES } from './pricing.js';
-import { summarise } from './summary.js';
+import { summarise, summariseByStaff, byName } from './summary.js';
+import { fullCsv, summaryCsv } from './exports.js';
 import { toCsv } from './csv.js';
 
 const R = DEFAULT_RATES;
@@ -86,5 +87,46 @@ describe('secret admin tap (5 taps within 3 seconds)', () => {
     [0, 100, 200, 300, 400].forEach((ms) => tap(ms)); expect(n).toBe(1);
     [500, 600, 700, 800].forEach((ms) => tap(ms)); expect(n).toBe(1);
     tap(900); expect(n).toBe(2);
+  });
+});
+
+describe('per-staff summary and export columns', () => {
+  const E = (type, quantity, price, staff_name, pay = 'cash') => ({ type, quantity, calculated_price: price, final_price: price, waste_sheets: 0, payment_mode: pay, staff_name, created_at: '2026-11-30T09:00:00Z' });
+  const entries = [E('print', 3, 250, 'Ada'), E('photocopy', 3, 100, 'Bola', 'transfer'), E('print', 1, 100, 'Ada'), E('print', 2, 150, null)];
+
+  it('groups by who logged it; old entries are Not recorded; totals still reconcile', () => {
+    const rows = summariseByStaff(entries);
+    expect(rows.map((r) => [r.name, r.jobs, r.amount])).toEqual([['Ada', 2, 350], ['Not recorded', 1, 150], ['Bola', 1, 100]]);
+    expect(rows.reduce((a, r) => a + r.amount, 0)).toBe(summarise(entries).grand);
+    expect(byName({ staff_name: '  ' })).toBe('Not recorded');
+  });
+
+  it('full CSV: every row has the same number of columns as the header (incl. Logged by)', () => {
+    // minimal CSV parser that respects quoted commas
+    const parse = (text) => {
+      const rows = []; let row = []; let cur = ''; let q = false;
+      for (let i = 0; i < text.length; i++) {
+        const c = text[i];
+        if (q) { if (c === '"' && text[i + 1] === '"') { cur += '"'; i++; } else if (c === '"') q = false; else cur += c; }
+        else if (c === '"') q = true;
+        else if (c === ',') { row.push(cur); cur = ''; }
+        else if (c === '\n') { row.push(cur.replace(/\r$/, '')); rows.push(row); row = []; cur = ''; }
+        else cur += c;
+      }
+      if (cur || row.length) { row.push(cur); rows.push(row); }
+      return rows;
+    };
+    const rows = parse(fullCsv(entries).replace(/^\uFEFF/, ''));
+    const hi = rows.findIndex((r) => r[0] === 'Date and time');
+    const head = rows[hi];
+    expect(head).toContain('Logged by');
+    expect(head).toHaveLength(9);
+    rows.slice(hi).filter((r) => r.length > 1 || r[0] !== '').forEach((r) => expect(r).toHaveLength(9));
+    expect(rows.slice(hi + 1, hi + 1 + entries.length).map((r) => r[7]).sort()).toEqual(['Ada', 'Ada', 'Bola', 'Not recorded']);
+  });
+
+  it('summary CSV shows the staff split only when more than one person logged entries', () => {
+    expect(summaryCsv(entries, '2026-11-30', '2026-11-30')).toContain('Logged by');
+    expect(summaryCsv([E('print', 3, 250, 'Ada')], '2026-11-30', '2026-11-30')).not.toContain('Logged by');
   });
 });

@@ -44,8 +44,111 @@ function ChangeAdminPin() {
   );
 }
 
+
+// 4-digit temporary PIN input (digits only).
+const digits = (set) => (e) => set(e.target.value.replace(/\D/g, '').slice(0, 4));
+
+function StaffRow({ st, onChanged }) {
+  const { token } = useSession();
+  const toast = useToast();
+  const [mode, setMode] = useState(null); // 'rename' | 'reset' | 'remove'
+  const [name, setName] = useState(st.name);
+  const [pin, setPin] = useState('');
+  const [busy, setBusy] = useState(false);
+  const close = () => { setMode(null); setPin(''); setName(st.name); };
+  const run = async (fn, okMsg) => {
+    setBusy(true);
+    try { await fn(); toast(okMsg); close(); onChanged(); } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); }
+  };
+  return (
+    <li className={`py-3 ${st.active ? '' : 'opacity-60'}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="font-bold text-navy-900 truncate">{st.name}{!st.active && <span className="ml-2 text-xs font-bold text-mute">(removed)</span>}</div>
+          <div className="text-xs text-mute">
+            {st.active ? (st.pin_changed ? 'PIN set' : 'Has not set their own PIN yet') : 'Cannot log in'} {'\u00B7'} {Number(st.entry_count)} {Number(st.entry_count) === 1 ? 'entry' : 'entries'}
+          </div>
+        </div>
+        {!mode && (
+          <div className="flex flex-wrap gap-1.5">
+            {st.active ? (
+              <>
+                <button className="btn-ghost btn-sm" onClick={() => setMode('rename')}>Rename</button>
+                <button className="btn-ghost btn-sm" onClick={() => setMode('reset')}>Reset PIN</button>
+                <button className="btn-sm btn rounded-lg bg-red-50 text-red-700 border border-red-200" onClick={() => setMode('remove')}>Remove</button>
+              </>
+            ) : (
+              <button className="btn-ghost btn-sm" disabled={busy} onClick={() => run(() => api.admin.setStaffActive(token, st.id, true), `${st.name} restored.`)}>Restore</button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {mode === 'rename' && (
+        <form className="mt-2 flex flex-wrap gap-2 items-center" onSubmit={(e) => { e.preventDefault(); run(() => api.admin.renameStaff(token, st.id, name), 'Name updated.'); }}>
+          <input className="field !w-auto flex-1 min-w-[160px]" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} autoFocus />
+          <button className="btn-navy btn-sm" disabled={busy || !name.trim()}>Save</button>
+          <button type="button" className="btn-ghost btn-sm" onClick={close}>Cancel</button>
+        </form>
+      )}
+      {mode === 'reset' && (
+        <form className="mt-2 flex flex-wrap gap-2 items-center" onSubmit={(e) => { e.preventDefault(); run(() => api.admin.resetStaffPin(token, st.id, pin), `PIN reset. ${st.name} must choose a new one at next login.`); }}>
+          <input className="field !w-32 tracking-[0.5em] text-center" type="password" inputMode="numeric" placeholder="Temp PIN" value={pin} onChange={digits(setPin)} autoFocus />
+          <button className="btn-navy btn-sm" disabled={busy || pin.length !== 4}>Set temporary PIN</button>
+          <button type="button" className="btn-ghost btn-sm" onClick={close}>Cancel</button>
+          <p className="basis-full text-xs text-mute">Tell {st.name} this PIN. They will be asked to choose their own when they log in.</p>
+        </form>
+      )}
+      {mode === 'remove' && (
+        <div className="mt-2 flex flex-wrap gap-2 items-center">
+          <span className="text-sm font-bold">Remove {st.name}? Their PIN stops working. Their past entries keep their name.</span>
+          <button className="btn-danger btn-sm" disabled={busy} onClick={() => run(() => api.admin.setStaffActive(token, st.id, false), `${st.name} removed.`)}>Yes, remove</button>
+          <button className="btn-ghost btn-sm" onClick={close}>Cancel</button>
+        </div>
+      )}
+    </li>
+  );
+}
+
+function StaffManager({ onChanged }) {
+  const { token } = useSession();
+  const toast = useToast();
+  const [list, setList] = useState(null);
+  const [name, setName] = useState('');
+  const [pin, setPin] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => api.admin.listStaff(token).then(setList).catch(() => setList([])).finally(() => onChanged?.()), [token, onChanged]);
+  useEffect(() => { load(); }, [load]);
+
+  const add = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api.admin.addStaff(token, name, pin);
+      toast(`${name.trim()} added. Give them the temporary PIN; they choose their own at first login.`);
+      setName(''); setPin(''); load();
+    } catch (err) { toast(err.message, 'err'); } finally { setBusy(false); }
+  };
+
+  return (
+    <div className="space-y-4">
+      <form onSubmit={add} className="grid grid-cols-1 sm:grid-cols-[1fr_9rem_auto] gap-3 items-end">
+        <div><label className="label">Staff name</label><input className="field" value={name} maxLength={40} placeholder="e.g. Mrs Adebayo" onChange={(e) => setName(e.target.value)} /></div>
+        <div><label className="label">Temporary PIN</label><input className="field tracking-[0.5em] text-center" type="password" inputMode="numeric" placeholder="4 digits" value={pin} onChange={digits(setPin)} /></div>
+        <button className="btn-navy" disabled={busy || !name.trim() || pin.length !== 4}>Add staff</button>
+      </form>
+      <p className="text-xs text-mute -mt-1">Each person logs in with their own PIN and sees "Welcome, name". The temporary PIN cannot be 0000 or one already in use. Every entry records who logged it.</p>
+      {!list ? <p className="text-sm text-mute">Loading...</p> : !list.length ? <p className="text-sm text-mute">No staff yet.</p> : (
+        <ul className="divide-y divide-navy-800/10 border border-navy-800/10 rounded-xl px-3">
+          {list.map((st) => <StaffRow key={st.id} st={st} onChanged={load} />)}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 const ACTION_LABEL = {
-  edit: 'Edited entry', delete: 'Deleted entry', pin_reset: 'Staff PIN reset', admin_pin_change: 'Admin PIN changed',
+  edit: 'Edited entry', delete: 'Deleted entry', pin_reset: 'Staff PIN reset', staff_add: 'Staff added', staff_rename: 'Staff renamed', staff_remove: 'Staff removed', staff_restore: 'Staff restored', admin_pin_change: 'Admin PIN changed',
   rates_change: 'Rates changed', restore: 'Backup restored',
 };
 
@@ -64,13 +167,16 @@ function describe(a) {
   if (a.action === 'delete') return `${kind}: ${b.quantity} x, ${naira(b.final_price)}, ${b.payment_mode || 'cash'} (saved ${fmtDateTime(b.created_at)})`;
   if (a.action === 'rates_change') return `Print ${naira(b.print_bundle_price)}/${naira(b.print_single_price)}, Copy ${naira(b.copy_bundle_price)}/${naira(b.copy_single_price)} to Print ${naira(n.print_bundle_price)}/${naira(n.print_single_price)}, Copy ${naira(n.copy_bundle_price)}/${naira(n.copy_single_price)}`;
   if (a.action === 'restore') return `${n.entries_added} entries added`;
+  if (a.action === 'staff_add' || a.action === 'staff_remove' || a.action === 'staff_restore') return n.name || '';
+  if (a.action === 'staff_rename') return `${b.name} to ${n.name}`;
+  if (a.action === 'pin_reset') return n.name ? `${n.name} (temporary PIN set)` : '';
   return '';
 }
 
-function Audit() {
+function Audit({ refreshKey }) {
   const { token } = useSession();
   const [rows, setRows] = useState(null);
-  useEffect(() => { api.admin.audit(token).then(setRows).catch(() => setRows([])); }, [token]);
+  useEffect(() => { api.admin.audit(token).then(setRows).catch(() => setRows([])); }, [token, refreshKey]);
   if (!rows) return <p className="text-sm text-mute">Loading...</p>;
   if (!rows.length) return <p className="text-sm text-mute">Nothing has been edited or deleted yet.</p>;
   return (
@@ -148,13 +254,9 @@ export default function AdminApp() {
   const { token } = useSession();
   const toast = useToast();
   const [rates, setRates] = useState(DEFAULT_RATES);
-  const [confirmReset, setConfirmReset] = useState(false);
+  const [auditKey, setAuditKey] = useState(0);
+  const bumpAudit = useCallback(() => setAuditKey((k) => k + 1), []);
   useEffect(() => { api.getRates().then(setRates).catch(() => {}); }, []);
-
-  const reset = async () => {
-    try { await api.admin.resetStaffPin(token); toast('Staff PIN reset to 0000. Staff must set a new one at next login.'); }
-    catch (e) { toast(e.message, 'err'); } finally { setConfirmReset(false); }
-  };
 
   return (
     <div className="pb-16">
@@ -162,16 +264,8 @@ export default function AdminApp() {
       <main className="mx-auto max-w-3xl px-4 mt-4 space-y-4">
         <div className="rounded-xl bg-gold-100 text-navy-900 px-4 py-2.5 text-sm font-bold">Admin area</div>
 
-        <Section title="Staff PIN" hint="If staff forget their PIN, reset it here. It goes back to 0000 and they must choose a new one at the next login.">
-          {!confirmReset ? (
-            <button className="btn-danger" onClick={() => setConfirmReset(true)}>Reset staff PIN</button>
-          ) : (
-            <div className="flex flex-wrap gap-2 items-center">
-              <span className="text-sm font-bold">Reset staff PIN to 0000?</span>
-              <button className="btn-danger btn-sm" onClick={reset}>Yes, reset</button>
-              <button className="btn-ghost btn-sm" onClick={() => setConfirmReset(false)}>Cancel</button>
-            </div>
-          )}
+        <Section title="Staff" hint="Add the people who use the app. Each has their own PIN and is welcomed by name.">
+          <StaffManager onChanged={bumpAudit} />
         </Section>
 
         <Section title="Admin PIN"><ChangeAdminPin /></Section>
@@ -179,7 +273,7 @@ export default function AdminApp() {
           <RatesForm key={JSON.stringify(rates)} rates={rates} onSaved={setRates} />
         </Section>
         <Section title="Export and backup"><Backups /></Section>
-        <Section title="Audit trail" hint="Every edit and delete, with what changed and when."><Audit /></Section>
+        <Section title="Audit trail" hint="Every edit and delete, with what changed and when."><Audit refreshKey={auditKey} /></Section>
       </main>
     </div>
   );

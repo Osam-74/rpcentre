@@ -11,6 +11,7 @@ export const useSession = () => useContext(Ctx);
 export function SessionProvider({ role, children }) {
   const [token, setToken] = useState(null);
   const [mustChange, setMustChange] = useState(false);
+  const [staffName, setStaffName] = useState(null);
   const tokenRef = useRef(null);
   tokenRef.current = token;
 
@@ -18,10 +19,11 @@ export function SessionProvider({ role, children }) {
     const t = tokenRef.current;
     setToken(null);
     setMustChange(false);
+    setStaffName(null);
     if (t) { try { await api.logout(t); } catch { /* ignore */ } }
   }, []);
 
-  const unlock = useCallback((t, change) => { setToken(t); setMustChange(!!change); }, []);
+  const unlock = useCallback((t, change, name) => { setToken(t); setMustChange(!!change); setStaffName(name || null); }, []);
 
   // Inactivity timer
   useEffect(() => {
@@ -34,7 +36,7 @@ export function SessionProvider({ role, children }) {
   }, [token, lock]);
 
   return (
-    <Ctx.Provider value={{ role, token, mustChange, setMustChange, unlock, lock }}>
+    <Ctx.Provider value={{ role, token, mustChange, setMustChange, staffName, unlock, lock }}>
       {children}
     </Ctx.Provider>
   );

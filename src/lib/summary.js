@@ -24,3 +24,18 @@ export function summarise(entries) {
   s.grand = s.print.amount + s.photocopy.amount;
   return s;
 }
+
+// Who logged what. Entries from before staff names existed are grouped as "Not recorded".
+export const byName = (e) => (e.staff_name && String(e.staff_name).trim()) || 'Not recorded';
+
+export function summariseByStaff(entries) {
+  const map = new Map();
+  for (const e of entries) {
+    const k = byName(e);
+    const r = map.get(k) || { name: k, jobs: 0, amount: 0 };
+    r.jobs += 1;
+    r.amount += Number(e.final_price) || 0;
+    map.set(k, r);
+  }
+  return [...map.values()].sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name));
+}

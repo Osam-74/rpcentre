@@ -162,15 +162,15 @@ export default function Records({ type, rates, refreshKey, onChanged }) {
         <p className="px-4 pb-2 text-[11px] text-mute">Downloads include every printing and photocopy entry in the selected dates.</p>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[640px]">
+          <table className="w-full min-w-[720px]">
             <thead>
               <tr>
-                <th>Time</th><th>{isPrint ? 'Pages' : 'Copies'}</th><th>Price</th><th>Waste</th><th>Payment</th><th>Note</th><th />
+                <th>Time</th><th>{isPrint ? 'Pages' : 'Copies'}</th><th>Price</th><th>Waste</th><th>Payment</th><th>By</th><th>Note</th><th />
               </tr>
             </thead>
             <tbody>
-              {loading && <tr><td colSpan={7} className="text-center text-mute py-8">Loading...</td></tr>}
-              {!loading && rows.length === 0 && <tr><td colSpan={7} className="text-center text-mute py-8">No {isPrint ? 'printing' : 'photocopy'} records for these dates.</td></tr>}
+              {loading && <tr><td colSpan={8} className="text-center text-mute py-8">Loading...</td></tr>}
+              {!loading && rows.length === 0 && <tr><td colSpan={8} className="text-center text-mute py-8">No {isPrint ? 'printing' : 'photocopy'} records for these dates.</td></tr>}
               {rows.map((e) => (
                 <tr key={e.id}>
                   <td className="whitespace-nowrap">
@@ -186,6 +186,7 @@ export default function Records({ type, rates, refreshKey, onChanged }) {
                   <td>
                     <span className={`rounded-full text-xs font-bold px-2 py-0.5 ${payOf(e) === 'transfer' ? 'bg-navy-100 text-navy-800' : 'bg-emerald-50 text-emerald-700'}`}>{payLabel(payOf(e))}</span>
                   </td>
+                  <td className="whitespace-nowrap text-sm">{e.staff_name || <span className="text-mute">-</span>}</td>
                   <td className="max-w-[200px] break-words">{e.note || <span className="text-mute">-</span>}</td>
                   <td className="whitespace-nowrap">
                     <div className="flex gap-1.5">

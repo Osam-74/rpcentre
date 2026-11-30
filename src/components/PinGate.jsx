@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../lib/api.js';
 import { useSession } from '../lib/session.jsx';
 import { secretTapDetector } from '../lib/secretTap.js';
+import InstallApp from './InstallApp.jsx';
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'];
 
@@ -105,6 +106,21 @@ function ChangePin({ title, subtitle, onDone }) {
   );
 }
 
+// Full-screen "Welcome, Name" shown for a moment after a correct staff PIN. Tap to skip.
+function Welcome({ name, onDone }) {
+  useEffect(() => { const t = setTimeout(onDone, 1600); return () => clearTimeout(t); }, [onDone]);
+  return (
+    <button type="button" onClick={onDone} className="fixed inset-0 z-[9999] flex flex-col items-center justify-center text-white text-center px-6 welcome-in" style={{ background: 'linear-gradient(135deg,#0A1240 0%,#0D1B6E 55%,#1A2FA8 100%)' }} aria-label="Continue">
+      <div className="h-16 w-16 rounded-full bg-white/10 border border-white/25 flex items-center justify-center mb-5" aria-hidden>
+        <svg viewBox="0 0 24 24" className="h-8 w-8 text-gold-500" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+      </div>
+      <div className="text-xs font-bold tracking-[0.2em] uppercase text-white/70">Welcome</div>
+      <div className="font-serif font-black text-3xl sm:text-4xl mt-1 break-words max-w-full">{name}</div>
+      <div className="text-gold-500 font-bold mt-3 text-sm">Reprography Center</div>
+    </button>
+  );
+}
+
 // On the staff PIN pad, tapping the printer icon 5 times (within 3 seconds) opens the admin PIN pad.
 const goAdmin = secretTapDetector(() => { window.location.assign('/admin'); });
 
@@ -122,7 +138,8 @@ function Brand({ section }) {
 
 // Wrap content that needs a PIN. role = 'staff' | 'admin'
 export default function PinGate({ children, section }) {
-  const { role, token, mustChange, unlock } = useSession();
+  const { role, token, mustChange, unlock, staffName } = useSession();
+  const [welcomed, setWelcomed] = useState(false);
   const [msg, setMsg] = useState('');
   const [locked, setLocked] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -138,7 +155,7 @@ export default function PinGate({ children, section }) {
     setBusy(true); setMsg('');
     try {
       const r = await api.login(role, value);
-      if (r.ok) { unlock(r.token, r.must_change); clear(); return; }
+      if (r.ok) { unlock(r.token, r.must_change, r.staff_name); clear(); return; }
       if (r.locked_seconds) { setLocked(r.locked_seconds); setMsg(''); }
       else setMsg(`Incorrect PIN. ${r.attempts_left} ${r.attempts_left === 1 ? 'try' : 'tries'} left.`);
       fail();
@@ -148,7 +165,14 @@ export default function PinGate({ children, section }) {
     } finally { setBusy(false); }
   });
 
-  if (token && !mustChange) return children;
+  // reset the welcome each time the app is locked again
+  useEffect(() => { if (!token) setWelcomed(false); }, [token]);
+  const done = useCallback(() => setWelcomed(true), []);
+
+  if (token && !mustChange) {
+    if (role === 'staff' && staffName && !welcomed) return <Welcome name={staffName} onDone={done} />;
+    return children;
+  }
 
   return (
     <div className="fixed inset-0 z-[9999] overflow-y-auto flex items-center justify-center p-6" style={{ background: 'linear-gradient(180deg,#F2F4F9 0%,#E8ECF5 100%)' }}>
@@ -156,8 +180,8 @@ export default function PinGate({ children, section }) {
         <Brand section={section} />
         {token && mustChange ? (
           <ChangePin
-            title={role === 'admin' ? 'Set a new admin PIN' : 'Set your new PIN'}
-            subtitle="First time here. Choose a 4-digit PIN (not 0000)."
+            title={role === 'admin' ? 'Set a new admin PIN' : `Hello${staffName ? `, ${staffName}` : ''}`}
+            subtitle={role === 'admin' ? 'First time here. Choose a 4-digit PIN (not 0000).' : 'First time here. Choose your own 4-digit PIN (not 0000).'}
           />
         ) : (
           <>
@@ -169,6 +193,7 @@ export default function PinGate({ children, section }) {
               {locked > 0 ? `Too many wrong tries. Try again in ${Math.floor(locked / 60)}:${String(locked % 60).padStart(2, '0')}.` : msg}
             </p>
             <Pad onPress={press} disabled={busy || locked > 0} />
+            <InstallApp variant="link" />
           </>
         )}
       </div>

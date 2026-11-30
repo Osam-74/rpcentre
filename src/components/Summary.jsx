@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { naira, ymd, rangeLabel } from '../lib/format.js';
-import { summarise } from '../lib/summary.js';
+import { summarise, summariseByStaff } from '../lib/summary.js';
 import { downloadFullCsv, downloadFullPdf, downloadSummaryCsv, downloadSummaryPdf } from '../lib/exports.js';
 import DateRange from './DateRange.jsx';
 import { useEntries } from './Records.jsx';
@@ -24,6 +24,7 @@ export default function Summary({ refreshKey }) {
   const { entries, loading } = useEntries(range.from, range.to, refreshKey);
   const s = summarise(entries);
   const none = !entries.length;
+  const staffRows = summariseByStaff(entries);
 
   return (
     <div className="space-y-4">
@@ -40,6 +41,20 @@ export default function Summary({ refreshKey }) {
           <div className="rounded-xl bg-navy-100 py-3"><div className="text-2xl font-black text-navy-900">{naira(s.transfer)}</div><div className="text-[11px] font-bold uppercase tracking-wider text-navy-800">Transfer</div></div>
         </div>
       </div>
+
+      {staffRows.length > 1 && (
+        <div className="card p-5">
+          <div className="h-serif text-lg mb-3">By staff</div>
+          <ul className="divide-y divide-navy-800/10">
+            {staffRows.map((r) => (
+              <li key={r.name} className="flex items-center justify-between py-2 text-sm">
+                <span className="font-bold">{r.name}</span>
+                <span className="text-mute">{r.jobs} {r.jobs === 1 ? 'job' : 'jobs'} <b className="text-navy-900 ml-2">{naira(r.amount)}</b></span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div className="card p-5 flex items-center justify-between">
         <div>
