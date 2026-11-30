@@ -4,6 +4,7 @@ import { calcPrice } from '../lib/pricing.js';
 import { naira } from '../lib/format.js';
 import { useSession } from '../lib/session.jsx';
 import { useToast } from './Toast.jsx';
+import PaySelect from './PaySelect.jsx';
 
 export default function EntryForm({ type, rates, onSaved }) {
   const { token } = useSession();
@@ -13,6 +14,7 @@ export default function EntryForm({ type, rates, onSaved }) {
   const [override, setOverride] = useState('');
   const [waste, setWaste] = useState('');
   const [note, setNote] = useState('');
+  const [pay, setPay] = useState('cash');
   const [busy, setBusy] = useState(false);
 
   const q = Math.floor(Number(qty)) || 0;
@@ -21,6 +23,7 @@ export default function EntryForm({ type, rates, onSaved }) {
   const final = hasOverride ? Number(override) : calc;
   const adjusted = hasOverride && final !== calc;
 
+  // Payment mode is kept between entries (most jobs in a row use the same mode).
   const reset = () => { setQty(''); setOverride(''); setWaste(''); setNote(''); };
 
   const submit = async (e) => {
@@ -31,9 +34,9 @@ export default function EntryForm({ type, rates, onSaved }) {
     try {
       await api.addEntry(token, {
         type, quantity: q, final_price: hasOverride ? final : null,
-        waste: Math.max(0, Math.floor(Number(waste)) || 0), note,
+        waste: Math.max(0, Math.floor(Number(waste)) || 0), note, payment_mode: pay,
       });
-      toast(`${isPrint ? 'Printing' : 'Photocopy'} saved: ${naira(final)}`);
+      toast(`${isPrint ? 'Printing' : 'Photocopy'} saved: ${naira(final)} (${pay === 'cash' ? 'Cash' : 'Transfer'})`);
       reset();
       onSaved?.();
     } catch (err) { toast(err.message, 'err'); } finally { setBusy(false); }
@@ -71,12 +74,14 @@ export default function EntryForm({ type, rates, onSaved }) {
         </div>
       </div>
 
+      <PaySelect value={pay} onChange={setPay} />
+
       <div>
         <label className="label">Note <span className="normal-case font-medium">optional</span></label>
         <input className="field !text-base" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} placeholder="e.g. Staff job, reduced price" />
       </div>
 
-      <button className="btn-gold w-full !py-4 text-lg" disabled={busy || q < 1}>{busy ? 'Saving...' : 'Save entry'}</button>
+      <button className="btn-gold w-full !py-4 text-lg" disabled={busy || q < 1}>{busy ? 'Saving...' : `Save entry (${pay === 'cash' ? 'Cash' : 'Transfer'})`}</button>
     </form>
   );
 }

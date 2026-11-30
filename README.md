@@ -9,6 +9,7 @@ Stack: React (Vite) + Tailwind CSS, Supabase (database), GitHub, Vercel.
 - **PIN pad** before anything loads. Default PIN `0000`, a change is forced on first login (0000 is not allowed again). 5 wrong tries lock the pad for 5 minutes. Auto-locks after 10 minutes idle. Lock button in the header.
 - **Printing** and **Photocopy** tabs, recorded and summarised separately.
 - Price fills in automatically and live. It can be overridden (marked **Adjusted**, with the original calculated price kept beside it).
+- **Payment mode (Cash or Transfer)** on every entry. It can be corrected later when editing, shows in Records, and the Summary, home strip and downloads split the money into Cash and Transfer.
 - Optional **waste (sheets)** and **note** on every entry.
 - **Records**: filter by day or range, Edit and Delete (delete asks to confirm), "Edited" label with time.
 - **Summary**: jobs, pages/copies and amount for printing and photocopy, total waste, grand total.
@@ -71,9 +72,13 @@ npm test                 # pricing tables + database rules
 
 ## Tests
 
-`npm test` runs 36 tests:
+`npm test` runs 40 tests:
 - Every row of the pricing tables in the brief (printing 1-5 pages, photocopy 1-7 copies), plus rates not being hard-coded.
 - The real `supabase/schema.sql` on an in-memory Postgres: login, forced PIN change, 0000 refusal, 5-try lockout, hashed PINs, server-side pricing, override/Adjusted, edit and delete with audit rows, rate changes needing the admin PIN, staff PIN reset, export/restore, daily backup, and that the anon role cannot read tables.
+
+## Upgrading an existing database
+
+Already ran the first version of `schema.sql`? Just paste the new `supabase/schema.sql` into the SQL Editor and Run it again. It adds the payment column (old records become Cash), keeps all records and PINs, and is safe to run more than once.
 
 ## Notes
 

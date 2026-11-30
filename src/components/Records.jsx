@@ -7,6 +7,8 @@ import { useSession } from '../lib/session.jsx';
 import { useToast } from './Toast.jsx';
 import DateRange from './DateRange.jsx';
 import { calcPrice } from '../lib/pricing.js';
+import PaySelect from './PaySelect.jsx';
+import { payOf, payLabel } from '../lib/summary.js';
 
 function Modal({ children, onClose }) {
   return (
@@ -24,6 +26,7 @@ function EditModal({ entry, rates, onClose, onSaved }) {
   const [price, setPrice] = useState(String(Math.round(entry.final_price)));
   const [waste, setWaste] = useState(String(entry.waste_sheets || 0));
   const [note, setNote] = useState(entry.note || '');
+  const [pay, setPay] = useState(payOf(entry));
   const [busy, setBusy] = useState(false);
   const [touchedPrice, setTouchedPrice] = useState(false);
 
@@ -43,6 +46,7 @@ function EditModal({ entry, rates, onClose, onSaved }) {
         final_price: useCalc ? null : Number(price),
         waste: Math.max(0, Math.floor(Number(waste)) || 0),
         note,
+        payment_mode: pay,
       });
       toast('Entry updated.');
       onSaved();
@@ -69,6 +73,7 @@ function EditModal({ entry, rates, onClose, onSaved }) {
           <label className="label">Waste (sheets)</label>
           <input className="field" inputMode="numeric" value={waste} onChange={(e) => setWaste(e.target.value.replace(/\D/g, ''))} />
         </div>
+        <PaySelect value={pay} onChange={setPay} />
         <div>
           <label className="label">Note</label>
           <input className="field !text-base" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} />
@@ -95,7 +100,7 @@ function DeleteModal({ entry, onClose, onDeleted }) {
     <Modal onClose={onClose}>
       <h2 className="h-serif text-xl mb-2">Delete this entry?</h2>
       <p className="text-sm text-mute mb-5">
-        {entry.type === 'print' ? 'Printing' : 'Photocopy'}, {entry.quantity} {entry.type === 'print' ? 'page(s)' : 'copy(ies)'}, {naira(entry.final_price)}, saved {fmtDateTime(entry.created_at)}.
+        {entry.type === 'print' ? 'Printing' : 'Photocopy'}, {entry.quantity} {entry.type === 'print' ? 'page(s)' : 'copy(ies)'}, {naira(entry.final_price)} ({payLabel(payOf(entry))}), saved {fmtDateTime(entry.created_at)}.
         A copy is kept in the admin audit trail.
       </p>
       <div className="flex gap-3">
@@ -133,6 +138,7 @@ export default function Records({ type, rates, refreshKey, onChanged }) {
   const rows = entries.filter((e) => e.type === type);
   const s = summarise(rows);
   const bucket = isPrint ? s.print : s.photocopy;
+  const sp = summarise(rows); // cash/transfer split for this mode only
   const changed = () => { setEditing(null); setDeleting(null); reload(); onChanged?.(); };
 
   return (
@@ -145,6 +151,7 @@ export default function Records({ type, rates, refreshKey, onChanged }) {
             <div className="h-serif text-lg">{isPrint ? 'Printing' : 'Photocopy'} records</div>
             <div className="text-xs text-mute">
               {bucket.jobs} job(s), {bucket.qty} {isPrint ? 'page(s)' : 'copy(ies)'}, {s.waste} waste sheet(s), <b className="text-navy-900">{naira(bucket.amount)}</b>
+              <span className="block mt-0.5">Cash {naira(sp.cash)} &middot; Transfer {naira(sp.transfer)}</span>
             </div>
           </div>
           <div className="flex gap-2">
@@ -155,15 +162,15 @@ export default function Records({ type, rates, refreshKey, onChanged }) {
         <p className="px-4 pb-2 text-[11px] text-mute">Downloads include every printing and photocopy entry in the selected dates.</p>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px]">
+          <table className="w-full min-w-[800px]">
             <thead>
               <tr>
-                <th>Time</th><th>{isPrint ? 'Pages' : 'Copies'}</th><th>Calculated</th><th>Final price</th><th>Adjusted</th><th>Waste</th><th>Note</th><th />
+                <th>Time</th><th>{isPrint ? 'Pages' : 'Copies'}</th><th>Calculated</th><th>Final price</th><th>Adjusted</th><th>Waste</th><th>Payment</th><th>Note</th><th />
               </tr>
             </thead>
             <tbody>
-              {loading && <tr><td colSpan={8} className="text-center text-mute py-8">Loading...</td></tr>}
-              {!loading && rows.length === 0 && <tr><td colSpan={8} className="text-center text-mute py-8">No {isPrint ? 'printing' : 'photocopy'} records for these dates.</td></tr>}
+              {loading && <tr><td colSpan={9} className="text-center text-mute py-8">Loading...</td></tr>}
+              {!loading && rows.length === 0 && <tr><td colSpan={9} className="text-center text-mute py-8">No {isPrint ? 'printing' : 'photocopy'} records for these dates.</td></tr>}
               {rows.map((e) => (
                 <tr key={e.id}>
                   <td className="whitespace-nowrap">
@@ -175,6 +182,9 @@ export default function Records({ type, rates, refreshKey, onChanged }) {
                   <td className="font-extrabold text-navy-900">{naira(e.final_price)}</td>
                   <td>{e.adjusted ? <span className="rounded-full bg-gold-100 text-gold-600 font-bold text-xs px-2 py-0.5">Adjusted</span> : <span className="text-mute">-</span>}</td>
                   <td>{e.waste_sheets || <span className="text-mute">-</span>}</td>
+                  <td>
+                    <span className={`rounded-full text-xs font-bold px-2 py-0.5 ${payOf(e) === 'transfer' ? 'bg-navy-100 text-navy-800' : 'bg-emerald-50 text-emerald-700'}`}>{payLabel(payOf(e))}</span>
+                  </td>
                   <td className="max-w-[200px] break-words">{e.note || <span className="text-mute">-</span>}</td>
                   <td className="whitespace-nowrap">
                     <div className="flex gap-1.5">

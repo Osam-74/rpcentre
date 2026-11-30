@@ -145,6 +145,26 @@ describe('entries and pricing on the server', () => {
     expect(a.before.quantity).toBe(2);
   });
 
+  it('payment mode: defaults to cash, accepts transfer, rejects anything else', async () => {
+    const a = await call('add_entry', [token, 'print', 1, null, 0, null]);
+    expect(a.payment_mode).toBe('cash');
+    const b = await call('add_entry', [token, 'photocopy', 3, null, 0, null, 'transfer']);
+    expect(b.payment_mode).toBe('transfer');
+    await expect(call('add_entry', [token, 'print', 1, null, 0, null, 'cheque'])).rejects.toThrow(/BAD_PAYMENT/);
+  });
+
+  it('payment mode can be corrected in an edit, is audited, and is kept when not supplied', async () => {
+    const e = await call('add_entry', [token, 'print', 2, null, 0, null, 'cash']);
+    const u = await call('update_entry', [token, e.id, 2, null, 0, null, false, 'transfer']);
+    expect(u.payment_mode).toBe('transfer');
+    const a = await one(`select * from audit_log where entry_id = $1 and action = 'edit'`, [e.id]);
+    expect(a.before.payment_mode).toBe('cash');
+    expect(a.after.payment_mode).toBe('transfer');
+    const keep = await call('update_entry', [token, e.id, 2, null, 1, 'x', false, null]);
+    expect(keep.payment_mode).toBe('transfer');
+    await expect(call('update_entry', [token, e.id, 2, null, 0, null, false, 'bitcoin'])).rejects.toThrow(/BAD_PAYMENT/);
+  });
+
   it('lists a date range, filtered by type', async () => {
     const from = new Date(Date.now() - 86400000).toISOString();
     const to = new Date(Date.now() + 86400000).toISOString();
@@ -187,6 +207,23 @@ describe('rates and admin', () => {
     await db.query('delete from entries where id = $1', [victim.id]);
     const res = await call('admin_restore', [adm, dump]);
     expect(res.entries_added).toBe(1);
+  });
+
+  it('restore keeps payment mode; an old backup without it restores as cash', async () => {
+    const adm = (await call('login', ['admin', '7310'])).token;
+    const staff = (await call('login', ['staff', '4821'])).token;
+    const t = await call('add_entry', [staff, 'print', 2, null, 0, null, 'transfer']);
+    const dump = await call('admin_export_all', [adm]);
+    const mine = dump.entries.find((x) => x.id === t.id);
+    expect(mine.payment_mode).toBe('transfer');
+    await db.query('delete from entries where id = $1', [t.id]);
+    await call('admin_restore', [adm, dump]);
+    expect((await one('select payment_mode from entries where id = $1', [t.id])).payment_mode).toBe('transfer');
+    // old-format backup row (no payment_mode key)
+    const { payment_mode, ...old } = mine;
+    const oldId = '00000000-0000-4000-8000-000000000001';
+    await call('admin_restore', [adm, { entries: [{ ...old, id: oldId }] }]);
+    expect((await one('select payment_mode from entries where id = $1', [oldId])).payment_mode).toBe('cash');
   });
 
   it('daily backup is created once per day', async () => {

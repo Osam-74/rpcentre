@@ -57,10 +57,11 @@ function describe(a) {
     if (b.quantity !== n.quantity) parts.push(`qty ${b.quantity} to ${n.quantity}`);
     if (Number(b.final_price) !== Number(n.final_price)) parts.push(`price ${naira(b.final_price)} to ${naira(n.final_price)}`);
     if ((b.waste_sheets || 0) !== (n.waste_sheets || 0)) parts.push(`waste ${b.waste_sheets || 0} to ${n.waste_sheets || 0}`);
+    if ((b.payment_mode || 'cash') !== (n.payment_mode || 'cash')) parts.push(`payment ${b.payment_mode || 'cash'} to ${n.payment_mode || 'cash'}`);
     if ((b.note || '') !== (n.note || '')) parts.push('note changed');
     return `${kind}: ${parts.join(', ') || 'no visible change'}`;
   }
-  if (a.action === 'delete') return `${kind}: ${b.quantity} x, ${naira(b.final_price)} (saved ${fmtDateTime(b.created_at)})`;
+  if (a.action === 'delete') return `${kind}: ${b.quantity} x, ${naira(b.final_price)}, ${b.payment_mode || 'cash'} (saved ${fmtDateTime(b.created_at)})`;
   if (a.action === 'rates_change') return `Print ${naira(b.print_bundle_price)}/${naira(b.print_single_price)}, Copy ${naira(b.copy_bundle_price)}/${naira(b.copy_single_price)} to Print ${naira(n.print_bundle_price)}/${naira(n.print_single_price)}, Copy ${naira(n.copy_bundle_price)}/${naira(n.copy_single_price)}`;
   if (a.action === 'restore') return `${n.entries_added} entries added`;
   return '';

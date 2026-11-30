@@ -44,11 +44,20 @@ create table if not exists public.entries (
   final_price       numeric not null check (final_price >= 0),
   adjusted          boolean not null default false,
   waste_sheets      int not null default 0 check (waste_sheets >= 0),
+  payment_mode      text not null default 'cash' check (payment_mode in ('cash', 'transfer')),
   note              text,
   created_at        timestamptz not null default now(),
   updated_at        timestamptz not null default now(),
   edited            boolean not null default false
 );
+-- Upgrade for databases created before payment mode existed (old rows count as cash).
+alter table public.entries add column if not exists payment_mode text not null default 'cash';
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'entries_payment_mode_check') then
+    alter table public.entries add constraint entries_payment_mode_check check (payment_mode in ('cash', 'transfer'));
+  end if;
+end $$;
+
 create index if not exists entries_created_idx on public.entries (created_at);
 create index if not exists entries_type_idx on public.entries (type, created_at);
 
@@ -232,9 +241,10 @@ begin
 end $$;
 
 -- --------------------------------------------------------------- entries ---
+drop function if exists public.add_entry(text, text, int, numeric, int, text);
 create or replace function public.add_entry(
   p_token text, p_type text, p_quantity int, p_final_price numeric,
-  p_waste int, p_note text)
+  p_waste int, p_note text, p_payment_mode text default 'cash')
 returns jsonb
 language plpgsql security definer set search_path = public
 as $$
@@ -242,6 +252,7 @@ declare s settings%rowtype; calc numeric; row_ entries%rowtype;
 begin
   perform _require_session(p_token, 'staff');
   if p_type not in ('print', 'photocopy') then raise exception 'BAD_TYPE'; end if;
+  if p_payment_mode not in ('cash', 'transfer') then raise exception 'BAD_PAYMENT'; end if;
   if p_quantity is null or p_quantity < 1 then raise exception 'BAD_QTY'; end if;
   select * into s from settings where id = 1;
   -- The calculated price is always computed on the server from the saved rates.
@@ -250,9 +261,9 @@ begin
   else
     calc := (p_quantity / 3) * s.copy_bundle_price + (p_quantity % 3) * s.copy_single_price;
   end if;
-  insert into entries (type, quantity, calculated_price, final_price, adjusted, waste_sheets, note)
+  insert into entries (type, quantity, calculated_price, final_price, adjusted, waste_sheets, note, payment_mode)
   values (p_type, p_quantity, calc, coalesce(p_final_price, calc),
-          coalesce(p_final_price, calc) <> calc, coalesce(p_waste, 0), nullif(trim(coalesce(p_note, '')), ''))
+          coalesce(p_final_price, calc) <> calc, coalesce(p_waste, 0), nullif(trim(coalesce(p_note, '')), ''), p_payment_mode)
   returning * into row_;
   return to_jsonb(row_);
 end $$;
@@ -260,9 +271,10 @@ end $$;
 -- Edit keeps the price rule as saved when the edit changes quantity: the price is
 -- recalculated from the CURRENT rates only if quantity or type changed and no
 -- explicit final price is supplied.
+drop function if exists public.update_entry(text, uuid, int, numeric, int, text, boolean);
 create or replace function public.update_entry(
   p_token text, p_id uuid, p_quantity int, p_final_price numeric,
-  p_waste int, p_note text, p_recalculate boolean)
+  p_waste int, p_note text, p_recalculate boolean, p_payment_mode text default null)
 returns jsonb
 language plpgsql security definer set search_path = public
 as $$
@@ -272,6 +284,7 @@ begin
   select * into old_ from entries where id = p_id;
   if not found then raise exception 'NOT_FOUND'; end if;
   if p_quantity is null or p_quantity < 1 then raise exception 'BAD_QTY'; end if;
+  if p_payment_mode is not null and p_payment_mode not in ('cash', 'transfer') then raise exception 'BAD_PAYMENT'; end if;
   select * into s from settings where id = 1;
 
   if p_recalculate or p_quantity <> old_.quantity then
@@ -287,7 +300,8 @@ begin
 
   update entries set quantity = p_quantity, calculated_price = calc, final_price = fin,
          adjusted = (fin <> calc), waste_sheets = coalesce(p_waste, 0),
-         note = nullif(trim(coalesce(p_note, '')), ''), updated_at = now(), edited = true
+         note = nullif(trim(coalesce(p_note, '')), ''), updated_at = now(), edited = true,
+         payment_mode = coalesce(p_payment_mode, old_.payment_mode)
    where id = p_id returning * into new_;
 
   insert into audit_log (entry_id, action, before, after)
@@ -370,12 +384,12 @@ declare n int := 0; e jsonb;
 begin
   perform _require_session(p_token, 'admin');
   for e in select * from jsonb_array_elements(coalesce(p_data -> 'entries', '[]'::jsonb)) loop
-    insert into entries (id, type, quantity, calculated_price, final_price, adjusted, waste_sheets, note, created_at, updated_at, edited)
+    insert into entries (id, type, quantity, calculated_price, final_price, adjusted, waste_sheets, note, created_at, updated_at, edited, payment_mode)
     values ((e ->> 'id')::uuid, e ->> 'type', (e ->> 'quantity')::int, (e ->> 'calculated_price')::numeric,
             (e ->> 'final_price')::numeric, coalesce((e ->> 'adjusted')::boolean, false),
             coalesce((e ->> 'waste_sheets')::int, 0), e ->> 'note',
             coalesce((e ->> 'created_at')::timestamptz, now()), coalesce((e ->> 'updated_at')::timestamptz, now()),
-            coalesce((e ->> 'edited')::boolean, false))
+            coalesce((e ->> 'edited')::boolean, false), coalesce(nullif(e ->> 'payment_mode', ''), 'cash'))
     on conflict (id) do nothing;
     if found then n := n + 1; end if;
   end loop;
@@ -433,8 +447,8 @@ grant execute on function
   public.change_own_pin(text, text),
   public.get_rates(),
   public.set_rates(text, text, numeric, numeric, numeric, numeric),
-  public.add_entry(text, text, int, numeric, int, text),
-  public.update_entry(text, uuid, int, numeric, int, text, boolean),
+  public.add_entry(text, text, int, numeric, int, text, text),
+  public.update_entry(text, uuid, int, numeric, int, text, boolean, text),
   public.delete_entry(text, uuid),
   public.list_entries(text, timestamptz, timestamptz, text),
   public.admin_reset_staff_pin(text),

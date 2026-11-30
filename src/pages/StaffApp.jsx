@@ -63,6 +63,7 @@ export default function StaffApp() {
               <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-white/70">Today so far</div>
               <div className="text-xs text-white/80 mt-0.5">
                 Printing {naira(today.print.amount)} &middot; Photocopy {naira(today.photocopy.amount)} &middot; Waste {today.waste}
+                <span className="block">Cash {naira(today.cash)} &middot; Transfer {naira(today.transfer)}</span>
               </div>
             </div>
             <div className="font-serif text-2xl sm:text-3xl font-black text-gold-500">{naira(today.grand)}</div>

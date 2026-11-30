@@ -33,6 +33,14 @@ export default function Summary({ refreshKey }) {
       <Block title="Printing" jobs={s.print.jobs} qtyLabel="Pages" qty={s.print.qty} amount={s.print.amount} />
       <Block title="Photocopy" jobs={s.photocopy.jobs} qtyLabel="Copies" qty={s.photocopy.qty} amount={s.photocopy.amount} />
 
+      <div className="card p-5">
+        <div className="h-serif text-lg mb-3">Payment mode</div>
+        <div className="grid grid-cols-2 gap-3 text-center">
+          <div className="rounded-xl bg-emerald-50 py-3"><div className="text-2xl font-black text-emerald-800">{naira(s.cash)}</div><div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Cash</div></div>
+          <div className="rounded-xl bg-navy-100 py-3"><div className="text-2xl font-black text-navy-900">{naira(s.transfer)}</div><div className="text-[11px] font-bold uppercase tracking-wider text-navy-800">Transfer</div></div>
+        </div>
+      </div>
+
       <div className="card p-5 flex items-center justify-between">
         <div>
           <div className="text-[11px] font-bold uppercase tracking-wider text-mute">Total waste</div>

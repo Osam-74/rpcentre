@@ -16,6 +16,7 @@ const MESSAGES = {
   PIN_FORMAT: 'PIN must be exactly 4 digits.',
   BAD_RATE: 'Rates cannot be negative.',
   BAD_QTY: 'Enter a quantity of 1 or more.',
+  BAD_PAYMENT: 'Choose Cash or Transfer.',
   NOT_FOUND: 'That record no longer exists.',
 };
 
@@ -48,11 +49,13 @@ export const api = {
     rpc('add_entry', {
       p_token: token, p_type: e.type, p_quantity: e.quantity,
       p_final_price: e.final_price ?? null, p_waste: e.waste ?? 0, p_note: e.note ?? '',
+      p_payment_mode: e.payment_mode,
     }),
   updateEntry: (token, id, e) =>
     rpc('update_entry', {
       p_token: token, p_id: id, p_quantity: e.quantity, p_final_price: e.final_price ?? null,
       p_waste: e.waste ?? 0, p_note: e.note ?? '', p_recalculate: !!e.recalculate,
+      p_payment_mode: e.payment_mode ?? null,
     }),
   deleteEntry: (token, id) => rpc('delete_entry', { p_token: token, p_id: id }),
   listEntries: (token, from, to, type = null) =>

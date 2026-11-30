@@ -43,7 +43,22 @@ describe('summary', () => {
     expect(s.grand).toBe(580);
   });
   it('is zero for no entries', () => {
-    expect(summarise([]).grand).toBe(0);
+    const z = summarise([]);
+    expect(z.grand).toBe(0);
+    expect(z.cash).toBe(0);
+    expect(z.transfer).toBe(0);
+  });
+  it('splits the money by payment mode; missing mode counts as cash; cash + transfer = grand', () => {
+    const s = summarise([
+      { type: 'print', quantity: 3, final_price: 250, payment_mode: 'cash' },
+      { type: 'print', quantity: 2, final_price: 150, payment_mode: 'transfer' },
+      { type: 'photocopy', quantity: 7, final_price: 250, payment_mode: 'transfer' },
+      { type: 'photocopy', quantity: 3, final_price: 100 },
+    ]);
+    expect(s.cash).toBe(350);
+    expect(s.transfer).toBe(400);
+    expect(s.cash + s.transfer).toBe(s.grand);
+    expect(s.grand).toBe(750);
   });
 });
 

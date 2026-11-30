@@ -2,7 +2,7 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { toCsv, downloadBlob } from './csv.js';
 import { nairaPdf, fmtDateTime, rangeLabel } from './format.js';
-import { summarise } from './summary.js';
+import { summarise, payOf, payLabel } from './summary.js';
 
 export const COLLEGE = 'Federal College of Education, Iwo';
 export const SECTION = 'Reprography Center';
@@ -54,22 +54,25 @@ export function fullRows(entries) {
     Number(e.final_price),
     e.adjusted ? 'Yes' : 'No',
     Number(e.waste_sheets) || 0,
+    payLabel(payOf(e)),
     e.note || '',
   ]);
 }
 
 export function fullCsv(entries) {
-  const head = ['Date and time', 'Type', 'Pages / Copies', 'Calculated price (NGN)', 'Final price (NGN)', 'Adjusted', 'Waste (sheets)', 'Note'];
+  const head = ['Date and time', 'Type', 'Pages / Copies', 'Calculated price (NGN)', 'Final price (NGN)', 'Adjusted', 'Waste (sheets)', 'Payment', 'Note'];
   const s = summarise(entries);
   const rows = [
     [COLLEGE], [SECTION], [],
     head,
     ...fullRows(entries),
     [],
-    ['Total printing', '', s.print.qty, '', s.print.amount, '', '', ''],
-    ['Total photocopy', '', s.photocopy.qty, '', s.photocopy.amount, '', '', ''],
-    ['Total waste (sheets)', '', '', '', '', '', s.waste, ''],
-    ['Grand total', '', '', '', s.grand, '', '', ''],
+    ['Total printing', '', s.print.qty, '', s.print.amount, '', '', '', ''],
+    ['Total photocopy', '', s.photocopy.qty, '', s.photocopy.amount, '', '', '', ''],
+    ['Total waste (sheets)', '', '', '', '', '', s.waste, '', ''],
+    ['Total cash', '', '', '', s.cash, '', '', 'Cash', ''],
+    ['Total transfer', '', '', '', s.transfer, '', '', 'Transfer', ''],
+    ['Grand total', '', '', '', s.grand, '', '', '', ''],
   ];
   return toCsv(rows);
 }
@@ -83,13 +86,15 @@ export function downloadFullPdf(entries, from, to) {
   const s = summarise(entries);
   autoTable(doc, {
     startY: 38,
-    head: [['Date and time', 'Type', 'Pages / Copies', 'Calculated', 'Final price', 'Adjusted', 'Waste', 'Note']],
-    body: fullRows(entries).map((r) => [r[0], r[1], r[2], nairaPdf(r[3]), nairaPdf(r[4]), r[5], r[6], r[7]]),
+    head: [['Date and time', 'Type', 'Pages / Copies', 'Calculated', 'Final price', 'Adjusted', 'Waste', 'Payment', 'Note']],
+    body: fullRows(entries).map((r) => [r[0], r[1], r[2], nairaPdf(r[3]), nairaPdf(r[4]), r[5], r[6], r[7], r[8]]),
     foot: [
-      ['Printing total', '', s.print.qty, '', nairaPdf(s.print.amount), '', '', ''],
-      ['Photocopy total', '', s.photocopy.qty, '', nairaPdf(s.photocopy.amount), '', '', ''],
-      ['Waste (sheets)', '', '', '', '', '', s.waste, ''],
-      ['Grand total', '', '', '', nairaPdf(s.grand), '', '', ''],
+      ['Printing total', '', s.print.qty, '', nairaPdf(s.print.amount), '', '', '', ''],
+      ['Photocopy total', '', s.photocopy.qty, '', nairaPdf(s.photocopy.amount), '', '', '', ''],
+      ['Waste (sheets)', '', '', '', '', '', s.waste, '', ''],
+      ['Cash total', '', '', '', nairaPdf(s.cash), '', '', 'Cash', ''],
+      ['Transfer total', '', '', '', nairaPdf(s.transfer), '', '', 'Transfer', ''],
+      ['Grand total', '', '', '', nairaPdf(s.grand), '', '', '', ''],
     ],
     showFoot: 'lastPage',
     styles: { fontSize: 8.5, cellPadding: 2.2 },
@@ -119,6 +124,11 @@ export function summaryCsv(entries, from, to) {
     ...summaryRows(s),
     [],
     ['Total waste (sheets)', '', s.waste, ''],
+    [],
+    ['Payment mode', '', '', 'Amount (NGN)'],
+    ['Cash', '', '', s.cash],
+    ['Transfer', '', '', s.transfer],
+    [],
     ['Grand total', s.print.jobs + s.photocopy.jobs, s.print.qty + s.photocopy.qty, s.grand],
   ]);
 }
@@ -137,6 +147,8 @@ export function downloadSummaryPdf(entries, from, to) {
     body: summaryRows(s).map((r) => [r[0], r[1], r[2], nairaPdf(r[3])]),
     foot: [
       ['Total waste (sheets)', '', s.waste, ''],
+      ['Cash', '', '', nairaPdf(s.cash)],
+      ['Transfer', '', '', nairaPdf(s.transfer)],
       ['Grand total', s.print.jobs + s.photocopy.jobs, s.print.qty + s.photocopy.qty, nairaPdf(s.grand)],
     ],
     showFoot: 'lastPage',
