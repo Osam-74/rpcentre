@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../lib/api.js';
 import { useSession } from '../lib/session.jsx';
+import { secretTapDetector } from '../lib/secretTap.js';
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'];
 
@@ -104,10 +105,13 @@ function ChangePin({ title, subtitle, onDone }) {
   );
 }
 
+// On the staff PIN pad, tapping the printer icon 5 times (within 3 seconds) opens the admin PIN pad.
+const goAdmin = secretTapDetector(() => { window.location.assign('/admin'); });
+
 function Brand({ section }) {
   return (
     <div className="text-center mb-6">
-      <div className="mx-auto mb-4 h-[72px] w-[72px] rounded-[22px] flex items-center justify-center text-3xl shadow-[0_8px_30px_rgba(61,107,223,0.4)]" style={{ background: 'linear-gradient(145deg,#0D1B6E 0%,#2A4FCF 50%,#6B8FFF 100%)' }}>
+      <div onClick={section ? undefined : () => goAdmin()} className="mx-auto mb-4 h-[72px] w-[72px] rounded-[22px] flex items-center justify-center text-3xl shadow-[0_8px_30px_rgba(61,107,223,0.4)] select-none" style={{ background: 'linear-gradient(145deg,#0D1B6E 0%,#2A4FCF 50%,#6B8FFF 100%)', WebkitTapHighlightColor: 'transparent' }}>
         <span aria-hidden>{'\uD83D\uDDA8\uFE0F'}</span>
       </div>
       <div className="text-[11px] font-bold tracking-[0.14em] uppercase text-mute">Federal College of Education, Iwo</div>

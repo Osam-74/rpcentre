@@ -16,6 +16,7 @@ Stack: React (Vite) + Tailwind CSS, Supabase (database), GitHub, Vercel.
 - **Downloads**: Full table and Summary table, each as Excel/CSV and PDF. PDFs carry the college name, section name and date range in the header.
 - **Pricing bar** at the top. Editing rates needs the admin PIN. New rates apply to new entries only.
 - **Today so far** running total on the home screen.
+- **Admin shortcut**: on the staff PIN pad, tap the printer icon 5 times within 3 seconds to jump to the admin PIN pad (same idea as flo). You can also type `/admin` after the site address.
 - **Admin area** at `/admin` with its own PIN (also forced to change): reset the staff PIN, change the admin PIN, edit rates, audit trail (every edit/delete), export/restore backups, and automatic daily backups.
 
 Pricing (stored in the database, never hard-coded):
@@ -72,7 +73,7 @@ npm test                 # pricing tables + database rules
 
 ## Tests
 
-`npm test` runs 40 tests:
+`npm test` runs 43 tests:
 - Every row of the pricing tables in the brief (printing 1-5 pages, photocopy 1-7 copies), plus rates not being hard-coded.
 - The real `supabase/schema.sql` on an in-memory Postgres: login, forced PIN change, 0000 refusal, 5-try lockout, hashed PINs, server-side pricing, override/Adjusted, edit and delete with audit rows, rate changes needing the admin PIN, staff PIN reset, export/restore, daily backup, and that the anon role cannot read tables.
 

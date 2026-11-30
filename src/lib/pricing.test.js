@@ -1,3 +1,4 @@
+import { secretTapDetector } from './secretTap.js';
 import { describe, it, expect } from 'vitest';
 import { printPrice, copyPrice, DEFAULT_RATES } from './pricing.js';
 import { summarise } from './summary.js';
@@ -66,5 +67,24 @@ describe('csv', () => {
   it('escapes commas, quotes and newlines', () => {
     const out = toCsv([['a,b', 'say "hi"', 'x\ny']]);
     expect(out).toContain('"a,b","say ""hi""","x\ny"');
+  });
+});
+
+describe('secret admin tap (5 taps within 3 seconds)', () => {
+  it('fires on the 5th tap inside 3 seconds', () => {
+    let n = 0; const tap = secretTapDetector(() => { n++; });
+    [0, 400, 800, 1200].forEach((ms) => expect(tap(ms)).toBe(false));
+    expect(tap(1600)).toBe(true); expect(n).toBe(1);
+  });
+  it('does not fire when taps are too slow', () => {
+    let n = 0; const tap = secretTapDetector(() => { n++; });
+    [0, 1000, 2000, 3000, 4000, 5000, 6000].forEach((ms) => tap(ms));
+    expect(n).toBe(0);
+  });
+  it('resets after firing', () => {
+    let n = 0; const tap = secretTapDetector(() => { n++; });
+    [0, 100, 200, 300, 400].forEach((ms) => tap(ms)); expect(n).toBe(1);
+    [500, 600, 700, 800].forEach((ms) => tap(ms)); expect(n).toBe(1);
+    tap(900); expect(n).toBe(2);
   });
 });
