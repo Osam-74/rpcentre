@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { api } from '../lib/api.js';
-import { calcPrice } from '../lib/pricing.js';
+import { calcPrice, unitsForAmount } from '../lib/pricing.js';
 import { naira } from '../lib/format.js';
 import { useSession } from '../lib/session.jsx';
 import { useToast } from './Toast.jsx';
@@ -10,25 +10,38 @@ export default function EntryForm({ type, rates, onSaved }) {
   const { token } = useSession();
   const toast = useToast();
   const isPrint = type === 'print';
+  const [by, setBy] = useState('qty'); // 'qty' = type pages/copies, 'price' = type the amount paid
   const [qty, setQty] = useState('');
+  const [paid, setPaid] = useState('');
   const [override, setOverride] = useState('');
   const [waste, setWaste] = useState('');
   const [note, setNote] = useState('');
   const [pay, setPay] = useState('cash');
   const [busy, setBusy] = useState(false);
 
-  const q = Math.floor(Number(qty)) || 0;
+  const unitOne = isPrint ? 'page' : 'copy';
+  const unitMany = isPrint ? 'pages' : 'copies';
+  const unit = unitMany;
+  const nUnits = (n) => (n === 1 ? unitOne : unitMany);
+  const byPrice = by === 'price';
+  const paidNum = Math.floor(Number(paid)) || 0;
+  // By price: work out how many pages/copies that amount buys (and what is left over).
+  const rev = useMemo(() => (byPrice ? unitsForAmount(type, paidNum, rates) : null), [byPrice, type, paidNum, rates]);
+  const q = byPrice ? rev.qty : Math.floor(Number(qty)) || 0;
   const calc = useMemo(() => calcPrice(type, q, rates), [type, q, rates]);
-  const hasOverride = override.trim() !== '';
-  const final = hasOverride ? Number(override) : calc;
+  // By price: the amount the customer actually paid is the final price (if it differs from the standard price, it is a reduced/odd amount).
+  const hasOverride = byPrice ? paidNum > 0 : override.trim() !== '';
+  const final = byPrice ? paidNum : hasOverride ? Number(override) : calc;
   const adjusted = hasOverride && final !== calc;
 
   // Payment mode is kept between entries (most jobs in a row use the same mode).
-  const reset = () => { setQty(''); setOverride(''); setWaste(''); setNote(''); };
+  const reset = () => { setQty(''); setPaid(''); setOverride(''); setWaste(''); setNote(''); };
 
   const submit = async (e) => {
     e.preventDefault();
-    if (q < 1) { toast(`Enter the number of ${isPrint ? 'pages' : 'copies'}.`, 'err'); return; }
+    if (byPrice && paidNum < 1) { toast('Enter the amount paid.', 'err'); return; }
+    if (byPrice && q < 1) { toast(`${naira(paidNum)} is less than the price of one ${isPrint ? 'page' : 'copy'}.`, 'err'); return; }
+    if (!byPrice && q < 1) { toast(`Enter the number of ${unit}.`, 'err'); return; }
     if (hasOverride && (!Number.isFinite(final) || final < 0)) { toast('Enter a valid price.', 'err'); return; }
     setBusy(true);
     try {
@@ -44,11 +57,36 @@ export default function EntryForm({ type, rates, onSaved }) {
 
   return (
     <form onSubmit={submit} className="card p-5 space-y-5">
-      <div>
-        <label className="label">{isPrint ? 'Number of pages' : 'Number of copies'}</label>
-        <input className="field !text-3xl !py-4 text-center" inputMode="numeric" autoFocus value={qty}
-          onChange={(e) => setQty(e.target.value.replace(/\D/g, '').slice(0, 5))} placeholder="0" />
+      <div role="radiogroup" aria-label="Enter by" className="grid grid-cols-2 gap-1 rounded-xl bg-navy-50 border border-navy-800/10 p-1">
+        {[['qty', isPrint ? 'By pages' : 'By copies'], ['price', 'By price']].map(([k, label]) => (
+          <button key={k} type="button" role="radio" aria-checked={by === k} onClick={() => setBy(k)}
+            className={`rounded-lg py-2.5 text-sm font-bold transition ${by === k ? 'bg-navy-800 text-white shadow-sm' : 'text-navy-800 hover:bg-white'}`}>{label}</button>
+        ))}
       </div>
+
+      {!byPrice ? (
+        <div>
+          <label className="label">{isPrint ? 'Number of pages' : 'Number of copies'}</label>
+          <input className="field !text-3xl !py-4 text-center" inputMode="numeric" autoFocus value={qty}
+            onChange={(e) => setQty(e.target.value.replace(/\D/g, '').slice(0, 5))} placeholder="0" />
+        </div>
+      ) : (
+        <div>
+          <label className="label">Amount paid (\u20A6)</label>
+          <input className="field !text-3xl !py-4 text-center" inputMode="numeric" autoFocus value={paid}
+            onChange={(e) => setPaid(e.target.value.replace(/\D/g, '').slice(0, 7))} placeholder="0" />
+          <div className="mt-3 rounded-xl bg-white border border-navy-800/10 px-4 py-3 text-center" aria-live="polite">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-mute">That is</div>
+            <div className="font-serif text-3xl font-black text-navy-900">{q} <span className="text-xl">{nUnits(q)}</span></div>
+            {paidNum > 0 && rev.left > 0 && q > 0 && (
+              <div className="mt-1 text-xs font-semibold text-gold-600">{naira(rev.cost)} buys {q} {nUnits(q)}; {naira(rev.left)} is left over.</div>
+            )}
+            {paidNum > 0 && q === 0 && (
+              <div className="mt-1 text-xs font-semibold text-red-600">Less than the price of one {isPrint ? 'page' : 'copy'}.</div>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="rounded-2xl bg-navy-50 border border-navy-800/10 p-4 text-center">
         <div className="text-[11px] font-bold uppercase tracking-wider text-mute">Price</div>
@@ -60,12 +98,14 @@ export default function EntryForm({ type, rates, onSaved }) {
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-3">
-        <div>
-          <label className="label">Price override (\u20A6) <span className="normal-case font-medium">optional</span></label>
-          <input className="field" inputMode="numeric" value={override} placeholder={String(calc || '')}
-            onChange={(e) => setOverride(e.target.value.replace(/\D/g, '').slice(0, 7))} />
-        </div>
+      <div className={`grid gap-3 ${byPrice ? 'grid-cols-1' : 'grid-cols-2'}`}>
+        {!byPrice && (
+          <div>
+            <label className="label">Price override (\u20A6) <span className="normal-case font-medium">optional</span></label>
+            <input className="field" inputMode="numeric" value={override} placeholder={String(calc || '')}
+              onChange={(e) => setOverride(e.target.value.replace(/\D/g, '').slice(0, 7))} />
+          </div>
+        )}
         <div>
           <label className="label">Waste (sheets) <span className="normal-case font-medium">optional</span></label>
           <input className="field" inputMode="numeric" value={waste} placeholder="0"

@@ -10,6 +10,7 @@ Stack: React (Vite) + Tailwind CSS, Supabase (database), GitHub, Vercel.
 - **Printing** and **Photocopy** tabs, recorded and summarised separately.
 - Price fills in automatically and live. It can be overridden for a reduced price. Nothing labelled "Adjusted" is shown in the records table or in the downloads; a reduced price just shows the standard price faintly struck through under the final price. The audit trail in `/admin` still tracks it.
 - **Payment mode (Cash or Transfer)** on every entry. It can be corrected later when editing, shows in Records, and the Summary, home strip and downloads split the money into Cash and Transfer.
+- **Enter by pages or by price.** The entry form has a **By pages / By copies** and **By price** switch. In By price mode the cashier types the amount paid and the app shows how many pages or copies that is (printing N250 = 3 pages, photocopy N100 = 3 copies). If the amount falls between two prices (printing N200 buys 2 pages = N150), it shows how much is left over. It always gives the most the money can buy, works with whatever rates are set, and saves the entry as pages/copies with the amount paid as the final price. Under one page or copy it will not save.
 - Optional **waste (sheets)** and **note** on every entry.
 - **Records**: filter by day or range, Edit and Delete (delete asks to confirm), "Edited" label with time.
 - **Summary**: jobs, pages/copies and amount for printing and photocopy, total waste, grand total.
@@ -75,7 +76,7 @@ npm test                 # pricing tables + database rules
 
 ## Tests
 
-`npm test` runs 53 tests:
+`npm test` runs 75 tests:
 - Every row of the pricing tables in the brief (printing 1-5 pages, photocopy 1-7 copies), plus rates not being hard-coded.
 - The real `supabase/schema.sql` on an in-memory Postgres: login, forced PIN change, 0000 refusal, 5-try lockout, hashed PINs, server-side pricing, override/Adjusted, edit and delete with audit rows, rate changes needing the admin PIN, staff PIN reset, export/restore, daily backup, and that the anon role cannot read tables.
 

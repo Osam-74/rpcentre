@@ -1,6 +1,6 @@
 import { secretTapDetector } from './secretTap.js';
 import { describe, it, expect } from 'vitest';
-import { printPrice, copyPrice, DEFAULT_RATES } from './pricing.js';
+import { printPrice, copyPrice, calcPrice, unitsForAmount, DEFAULT_RATES } from './pricing.js';
 import { summarise, summariseByStaff, byName } from './summary.js';
 import { fullCsv, summaryCsv } from './exports.js';
 import { toCsv } from './csv.js';
@@ -128,5 +128,38 @@ describe('per-staff summary and export columns', () => {
   it('summary CSV shows the staff split only when more than one person logged entries', () => {
     expect(summaryCsv(entries, '2026-11-30', '2026-11-30')).toContain('Logged by');
     expect(summaryCsv([E('print', 3, 250, 'Ada')], '2026-11-30', '2026-11-30')).not.toContain('Logged by');
+  });
+});
+
+describe('price to pages/copies (reverse calculation)', () => {
+  const R = DEFAULT_RATES;
+  it.each([[100, 1, 0], [150, 2, 0], [250, 3, 0], [300, 4, 0], [400, 5, 0], [450, 6, 0], [1000, 13, 0]])(
+    'printing N%i buys %i pages exactly (left %i)', (amt, qty, left) => {
+      const u = unitsForAmount('print', amt, R);
+      expect(u.qty).toBe(qty); expect(u.left).toBe(left); expect(printPrice(u.qty, R)).toBe(amt);
+    });
+  it.each([[200, 2, 50], [350, 4, 50], [500, 6, 50]])('printing N%i buys %i pages with N%i left over', (amt, qty, left) => {
+    const u = unitsForAmount('print', amt, R); expect(u.qty).toBe(qty); expect(u.left).toBe(left);
+  });
+  it('printing under the price of one page buys nothing', () => {
+    expect(unitsForAmount('print', 50, R)).toEqual({ qty: 0, cost: 0, left: 50 });
+  });
+  it.each([[50, 1], [100, 3], [150, 4], [200, 6], [250, 7], [300, 9], [350, 10], [1000, 30]])(
+    'photocopy N%i buys %i copies exactly', (amt, qty) => {
+      const u = unitsForAmount('photocopy', amt, R);
+      expect(u.qty).toBe(qty); expect(u.left).toBe(0); expect(copyPrice(u.qty, R)).toBe(amt);
+    });
+  it('photocopy under N50 buys nothing', () => { expect(unitsForAmount('photocopy', 30, R).qty).toBe(0); });
+  it('empty, zero and junk amounts are safe', () => {
+    for (const bad of ['', 0, -5, 'abc', null, undefined]) expect(unitsForAmount('print', bad, R).qty).toBe(0);
+  });
+  it('is the exact inverse of the price: every N under N3000 gives the most units that fit, for changed rates too', () => {
+    const sets = [R, { print_bundle_price: 200, print_single_price: 120, copy_bundle_price: 90, copy_single_price: 40 }];
+    for (const r of sets) for (const t of ['print', 'photocopy']) for (let b = 0; b <= 3000; b += 10) {
+      const u = unitsForAmount(t, b, r);
+      expect(calcPrice(t, u.qty, r)).toBeLessThanOrEqual(b);          // never charges more than was paid
+      expect(calcPrice(t, u.qty + 1, r)).toBeGreaterThan(b);         // and one more unit would not fit
+      expect(u.left).toBe(b - calcPrice(t, u.qty, r));
+    }
   });
 });
