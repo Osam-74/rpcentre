@@ -72,7 +72,7 @@ export default function EntryForm({ type, rates, onSaved }) {
         </div>
       ) : (
         <div>
-          <label className="label">Amount paid (\u20A6)</label>
+          <label className="label">Amount paid (₦)</label>
           <input className="field !text-3xl !py-4 text-center" inputMode="numeric" autoFocus value={paid}
             onChange={(e) => setPaid(e.target.value.replace(/\D/g, '').slice(0, 7))} placeholder="0" />
           <div className="mt-3 rounded-xl bg-white border border-navy-800/10 px-4 py-3 text-center" aria-live="polite">
@@ -101,7 +101,7 @@ export default function EntryForm({ type, rates, onSaved }) {
       <div className={`grid gap-3 ${byPrice ? 'grid-cols-1' : 'grid-cols-2'}`}>
         {!byPrice && (
           <div>
-            <label className="label">Price override (\u20A6) <span className="normal-case font-medium">optional</span></label>
+            <label className="label">Price override (₦) <span className="normal-case font-medium">optional</span></label>
             <input className="field" inputMode="numeric" value={override} placeholder={String(calc || '')}
               onChange={(e) => setOverride(e.target.value.replace(/\D/g, '').slice(0, 7))} />
           </div>

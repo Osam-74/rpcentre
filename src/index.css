@@ -7,21 +7,20 @@ html, body, #root { min-height: 100%; }
 body {
   margin: 0;
   font-family: 'Plus Jakarta Sans', Inter, system-ui, sans-serif;
-  background: linear-gradient(180deg, #F2F4F9 0%, #E8ECF5 100%);
-  background-attachment: fixed;
+  background: #F4F5FA;
   color: #0A0F1F;
   -webkit-tap-highlight-color: transparent;
 }
 
 @layer components {
-  .card { @apply bg-white rounded-2xl border border-navy-800/10 shadow-[0_2px_14px_rgba(13,27,110,0.07)]; }
-  .btn { @apply inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3.5 text-base font-bold transition active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none; }
+  .card { @apply bg-white rounded-[20px] border border-navy-800/10 shadow-[0_1px_2px_rgba(13,27,110,0.04),0_10px_28px_-14px_rgba(13,27,110,0.18)]; }
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-2xl px-5 py-3.5 text-base font-bold transition active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none; }
   .btn-gold { @apply btn bg-gold-500 text-navy-950 hover:bg-gold-600 shadow-sm; }
   .btn-navy { @apply btn bg-navy-800 text-white hover:bg-navy-900; }
   .btn-ghost { @apply btn bg-white text-navy-800 border border-navy-800/20 hover:bg-navy-100; }
   .btn-danger { @apply btn bg-red-600 text-white hover:bg-red-700; }
   .btn-sm { @apply px-3 py-2 text-sm rounded-lg; }
-  .field { @apply w-full rounded-xl border border-navy-800/20 bg-white px-4 py-3.5 text-lg font-semibold text-ink outline-none focus:border-navy-700 focus:ring-4 focus:ring-navy-700/15; }
+  .field { @apply w-full rounded-2xl border border-navy-800/20 bg-white px-4 py-3.5 text-lg font-semibold text-ink outline-none focus:border-navy-700 focus:ring-4 focus:ring-navy-700/15; }
   .label { @apply block text-xs font-bold uppercase tracking-wider text-mute mb-1.5; }
   .h-serif { @apply font-serif font-bold text-navy-900; }
   th { @apply text-left text-[11px] font-bold uppercase tracking-wider text-mute px-3 py-2.5 bg-navy-50 whitespace-nowrap; }

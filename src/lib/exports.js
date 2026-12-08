@@ -1,8 +1,8 @@
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { toCsv, downloadBlob } from './csv.js';
-import { nairaPdf, fmtDateTime, rangeLabel } from './format.js';
-import { summarise, summariseByStaff, byName, payOf, payLabel } from './summary.js';
+import { nairaPdf, fmtDateTime, fmtDateShort, rangeLabel } from './format.js';
+import { summarise, summariseByStaff, byName, payOf, payLabel, summariseExpenses, paidFromOf, expensesByDate } from './summary.js';
 import logoUrl from '../assets/fce-iwo-logo.png';
 
 export const COLLEGE = 'Federal College of Education, Iwo';
@@ -84,7 +84,13 @@ export function fullRows(entries) {
   ]);
 }
 
-export function fullCsv(entries) {
+// Expenses get their own table straight after the records, listed by the date they were made.
+export function expenseRows(expenses) {
+  return expensesByDate(expenses).map((x) => [fmtDateShort(String(x.expense_date)), x.description, payLabel(paidFromOf(x)), x.staff_name || '', Number(x.amount)]);
+}
+const EXPENSE_HEAD = ['Date', 'Description', 'Paid from', 'Logged by', 'Amount (NGN)'];
+
+export function fullCsv(entries, expenses = []) {
   const head = ['Date and time', 'Type', 'Pages / Copies', 'Calculated price (NGN)', 'Final price (NGN)', 'Waste (sheets)', 'Payment', 'Logged by', 'Note'];
   const s = summarise(entries);
   const rows = [
@@ -99,14 +105,22 @@ export function fullCsv(entries) {
     ['Total transfer', '', '', '', s.transfer, '', 'Transfer', '', ''],
     ['Grand total', '', '', '', s.grand, '', '', '', ''],
   ];
+  if (expenses.length) {
+    const x = summariseExpenses(expenses);
+    rows.push(
+      [], ['EXPENSES'], EXPENSE_HEAD, ...expenseRows(expenses), [],
+      ['Total expenses', '', '', '', x.total],
+      ['Balance after expenses (grand total minus expenses)', '', '', '', s.grand - x.total],
+    );
+  }
   return toCsv(rows);
 }
 
-export function downloadFullCsv(entries, from, to) {
-  downloadBlob(fullCsv(entries), `reprography_full_${from}_to_${to}.csv`);
+export function downloadFullCsv(entries, from, to, expenses = []) {
+  downloadBlob(fullCsv(entries, expenses), `reprography_full_${from}_to_${to}.csv`);
 }
 
-export async function downloadFullPdf(entries, from, to) {
+export async function downloadFullPdf(entries, from, to, expenses = []) {
   const logo = await loadLogo();
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const s = summarise(entries);
@@ -130,6 +144,30 @@ export async function downloadFullPdf(entries, from, to) {
     margin: { left: 14, right: 14, top: 38 },
     didDrawPage: () => header(doc, 'Full records', from, to, logo),
   });
+  if (expenses.length) {
+    const x = summariseExpenses(expenses);
+    let y = doc.lastAutoTable.finalY + 12;
+    if (y > doc.internal.pageSize.getHeight() - 50) { doc.addPage(); y = 44; }
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(...NAVY);
+    doc.text('Expenses', 14, y - 3);
+    autoTable(doc, {
+      startY: y,
+      head: [['Date', 'Description', 'Paid from', 'Logged by', 'Amount']],
+      body: expenseRows(expenses).map((r) => [r[0], r[1], r[2], r[3], nairaPdf(r[4])]),
+      foot: [
+        ['Total expenses', '', '', '', nairaPdf(x.total)],
+        ['Balance after expenses', '', '', '', nairaPdf(s.grand - x.total)],
+      ],
+      showFoot: 'lastPage',
+      styles: { fontSize: 8.5, cellPadding: 2.2 },
+      headStyles: { fillColor: NAVY, textColor: 255 },
+      footStyles: { fillColor: [232, 236, 255], textColor: NAVY, fontStyle: 'bold' },
+      alternateRowStyles: { fillColor: [247, 248, 251] },
+      columnStyles: { 4: { halign: 'right' } },
+      margin: { left: 14, right: 14, top: 38 },
+      didDrawPage: () => header(doc, 'Full records', from, to, logo),
+    });
+  }
   footer(doc);
   doc.save(`reprography_full_${from}_to_${to}.pdf`);
 }
@@ -149,8 +187,9 @@ function staffCsvRows(entries) {
   return [[], ['Logged by', 'Jobs', '', 'Amount (NGN)'], ...st.map((r) => [r.name, r.jobs, '', r.amount])];
 }
 
-export function summaryCsv(entries, from, to) {
+export function summaryCsv(entries, from, to, expenses = []) {
   const s = summarise(entries);
+  const x = summariseExpenses(expenses);
   return toCsv([
     [COLLEGE], [SECTION], [`Summary: ${rangeLabel(from, to)}`], [],
     ['Section', 'Jobs', 'Total pages / copies', 'Total amount (NGN)'],
@@ -164,18 +203,20 @@ export function summaryCsv(entries, from, to) {
     ...staffCsvRows(entries),
     [],
     ['Grand total', s.print.jobs + s.photocopy.jobs, s.print.qty + s.photocopy.qty, s.grand],
+    ...(expenses.length ? [['Total expenses', x.count, '', x.total], ['Balance after expenses', '', '', s.grand - x.total]] : []),
   ]);
 }
 
-export function downloadSummaryCsv(entries, from, to) {
-  downloadBlob(summaryCsv(entries, from, to), `reprography_summary_${from}_to_${to}.csv`);
+export function downloadSummaryCsv(entries, from, to, expenses = []) {
+  downloadBlob(summaryCsv(entries, from, to, expenses), `reprography_summary_${from}_to_${to}.csv`);
 }
 
-export async function downloadSummaryPdf(entries, from, to) {
+export async function downloadSummaryPdf(entries, from, to, expenses = []) {
   const logo = await loadLogo();
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   header(doc, 'Summary', from, to, logo);
   const s = summarise(entries);
+  const x = summariseExpenses(expenses);
   autoTable(doc, {
     startY: 42,
     head: [['Section', 'Jobs', 'Total pages / copies', 'Total amount']],
@@ -186,6 +227,7 @@ export async function downloadSummaryPdf(entries, from, to) {
       ['Transfer', '', '', nairaPdf(s.transfer)],
       ...(summariseByStaff(entries).length > 1 ? summariseByStaff(entries).map((r) => [`Logged by ${r.name}`, r.jobs, '', nairaPdf(r.amount)]) : []),
       ['Grand total', s.print.jobs + s.photocopy.jobs, s.print.qty + s.photocopy.qty, nairaPdf(s.grand)],
+      ...(expenses.length ? [['Total expenses', x.count, '', nairaPdf(x.total)], ['Balance after expenses', '', '', nairaPdf(s.grand - x.total)]] : []),
     ],
     showFoot: 'lastPage',
     styles: { fontSize: 11, cellPadding: 4 },

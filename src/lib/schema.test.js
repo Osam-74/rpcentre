@@ -335,3 +335,126 @@ describe('named staff', () => {
     expect((await one('select staff_name from entries where id = $1', [mine.id])).staff_name).toBe('Ada Okafor');
   });
 });
+
+describe('expenses, handover and combined entries', () => {
+  let tok, adm;
+  const today = async () => (await one(`select (now() at time zone 'Africa/Lagos')::date::text as d`)).d;
+  beforeAll(async () => {
+    tok = (await call('login', ['staff', '4821'])).token;
+    adm = (await call('login', ['admin', '7310'])).token;
+  });
+
+  it('adds an expense (today by default, or an earlier day) and rejects bad input', async () => {
+    const d = await today();
+    const x = await call('add_expense', [tok, 500, '  Toner  ', 'cash', null]);
+    expect(Number(x.amount)).toBe(500);
+    expect(x.description).toBe('Toner');
+    expect(x.expense_date).toBe(d);
+    expect(x.staff_name).toBe('Staff');
+    const old = await call('add_expense', [tok, 200, 'Stapler pins', 'transfer', '2020-01-05']);
+    expect(old.expense_date).toBe('2020-01-05');
+    await expect(call('add_expense', [tok, 0, 'x', 'cash', null])).rejects.toThrow(/BAD_AMOUNT/);
+    await expect(call('add_expense', [tok, 10, '   ', 'cash', null])).rejects.toThrow(/BAD_DESC/);
+    await expect(call('add_expense', [tok, 10, 'x', 'cheque', null])).rejects.toThrow(/BAD_PAYMENT/);
+    await expect(call('add_expense', [tok, 10, 'x', 'cash', '2999-01-01'])).rejects.toThrow(/BAD_DATE/);
+    await expect(call('add_expense', ['nope', 10, 'x', 'cash', null])).rejects.toThrow(/SESSION_EXPIRED/);
+  });
+
+  it('lists expenses by the day they were made', async () => {
+    const rows = await q('select * from public.list_expenses($1, $2, $3)', [tok, '2020-01-01', '2020-01-31']);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].description).toBe('Stapler pins');
+  });
+
+  it('available balance = collected minus expenses; handover clears it without deleting anything', async () => {
+    const d = await today();
+    await call('add_entry', [tok, 'print', 2, null, 0, null, 'cash']);       // 150
+    const before = await call('balance_summary', [tok]);
+    const gross = Number(before.collected_cash) + Number(before.collected_transfer);
+    const spent = Number(before.expense_cash) + Number(before.expense_transfer);
+    expect(gross).toBeGreaterThanOrEqual(150);
+    expect(spent).toBeGreaterThanOrEqual(700);
+    const prev = await call('handover_preview', [tok, '2020-01-01', d]);
+    expect(Number(prev.collected_cash) + Number(prev.collected_transfer)).toBe(gross);
+
+    await expect(call('create_handover', [tok, d, '2999-01-01', null])).rejects.toThrow(/BAD_RANGE/);
+    await expect(call('create_handover', [tok, d, '2020-01-01', null])).rejects.toThrow(/BAD_RANGE/);
+    const h = await call('create_handover', [tok, '2020-01-01', d, 'Week 1']);
+    expect(Number(h.amount)).toBe(gross - spent);
+    expect(Number(h.cash) + Number(h.transfer)).toBe(gross - spent);
+    expect(h.note).toBe('Week 1');
+    expect(h.staff_name).toBe('Staff');
+
+    const after = await call('balance_summary', [tok]);
+    expect(Number(after.collected_cash) + Number(after.collected_transfer) + Number(after.expense_cash) + Number(after.expense_transfer)).toBe(0);
+    expect(after.since).toBeNull();
+    // records are still there, just stamped
+    expect(Number((await one('select count(*) as n from entries where handover_id = $1', [h.id])).n)).toBe(Number(h.entry_count));
+    await expect(call('create_handover', [tok, '2020-01-01', d, null])).rejects.toThrow(/NOTHING_TO_HAND_OVER/);
+
+    // a new entry afterwards is available again
+    await call('add_entry', [tok, 'photocopy', 3, null, 0, null, 'transfer']);
+    const again = await call('balance_summary', [tok]);
+    expect(Number(again.collected_transfer)).toBe(100);
+  });
+
+  it('handed-over entries and expenses are locked; only the admin can undo a handover', async () => {
+    const h = (await q('select * from public.list_handovers($1, 5)', [tok]))[0];
+    const e = await one('select id from entries where handover_id = $1 limit 1', [h.id]);
+    const x = await one('select id from expenses where handover_id = $1 limit 1', [h.id]);
+    await expect(call('delete_entry', [tok, e.id])).rejects.toThrow(/HANDED_OVER_LOCKED/);
+    await expect(call('update_entry', [tok, e.id, 5, null, 0, null, false, null])).rejects.toThrow(/HANDED_OVER_LOCKED/);
+    await expect(call('delete_expense', [tok, x.id])).rejects.toThrow(/HANDED_OVER_LOCKED/);
+    await expect(call('admin_undo_handover', [tok, h.id])).rejects.toThrow(/ADMIN_ONLY/);
+    await call('admin_undo_handover', [adm, h.id]);
+    const back = await call('balance_summary', [tok]);
+    expect(Number(back.collected_cash) + Number(back.collected_transfer)).toBeGreaterThan(0);
+    await call('delete_expense', [tok, x.id]);          // free again, so it can be deleted (and is audited)
+    const audit = await q('select * from public.admin_audit($1, 200)', [adm]);
+    expect(audit.map((a) => a.action)).toEqual(expect.arrayContaining(['handover', 'handover_undo', 'expense_delete']));
+  });
+
+  it('printing and photocopy for one customer save together, or not at all', async () => {
+    const r = await call('add_entries', [tok, JSON.stringify([
+      { type: 'print', quantity: 3, final_price: null, waste: 1 },
+      { type: 'photocopy', quantity: 4, final_price: 150, waste: 0 },
+    ]), 'cash', 'Combined job']);
+    expect(r).toHaveLength(2);
+    expect(r[0].type).toBe('print');
+    expect(Number(r[0].final_price)).toBe(250);
+    expect(r[0].waste_sheets).toBe(1);
+    expect(r[1].type).toBe('photocopy');
+    expect(Number(r[1].final_price)).toBe(150);
+    expect(r[1].note).toBe('Combined job');
+    const n0 = Number((await one('select count(*) as n from entries')).n);
+    await expect(call('add_entries', [tok, JSON.stringify([
+      { type: 'print', quantity: 2 }, { type: 'photocopy', quantity: 0 }]), 'cash', null])).rejects.toThrow(/BAD_QTY/);
+    expect(Number((await one('select count(*) as n from entries')).n)).toBe(n0);
+    await expect(call('add_entries', [tok, '[]', 'cash', null])).rejects.toThrow(/BAD_ITEMS/);
+  });
+
+  it('backup export and restore keep expenses and handovers', async () => {
+    const d = await today();
+    await call('add_expense', [tok, 90, 'Tape', 'cash', null]);
+    const h = await call('create_handover', [tok, d, d, null]);
+    const dump = await call('admin_export_all', [adm]);
+    expect(dump.expenses.length).toBeGreaterThan(0);
+    expect(dump.handovers.some((x) => x.id === h.id)).toBe(true);
+    await db.exec('delete from entries; delete from expenses; delete from handovers');   // lose everything, then restore
+    const r = await call('admin_restore', [adm, dump]);
+    expect(r.expenses_added).toBe(dump.expenses.length);
+    expect(r.entries_added).toBe(dump.entries.length);
+    expect(Number((await one('select count(*) as n from handovers')).n)).toBe(dump.handovers.length);
+    const stamped = await one('select count(*) as n from entries where handover_id = $1', [h.id]);
+    expect(Number(stamped.n)).toBe(Number(h.entry_count));
+    const old = { entries: dump.entries.map(({ handover_id, ...rest }) => rest) };   // an old-format backup still restores
+    await expect(call('admin_restore', [adm, old])).resolves.toMatchObject({ ok: true });
+  });
+
+  it('new tables are closed to the anon role', async () => {
+    await db.exec('set role anon');
+    await expect(db.query('select * from expenses')).rejects.toThrow();
+    await expect(db.query('select * from handovers')).rejects.toThrow();
+    await db.exec('reset role');
+  });
+});

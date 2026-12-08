@@ -10,7 +10,7 @@ export default {
         mute: '#5A5F7A',
       },
       fontFamily: {
-        serif: ['Merriweather', 'Georgia', 'serif'],
+        serif: ['Plus Jakarta Sans', 'Inter', 'system-ui', 'sans-serif'], // headings and amounts share the modern sans
         sans: ['Plus Jakarta Sans', 'Inter', 'system-ui', 'sans-serif'],
       },
     },

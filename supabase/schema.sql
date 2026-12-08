@@ -113,6 +113,47 @@ alter table public.staff     enable row level security;
 -- (no policies on purpose: direct access is denied for anon / authenticated)
 revoke all on public.settings, public.entries, public.audit_log, public.sessions, public.backups, public.staff from anon, authenticated;
 
+-- ----------------------------------- expenses, handover (clear balance) ------
+-- Handover: when the money for a period is handed over, every entry and expense of those
+-- days is stamped with the handover's id. Nothing is deleted, so reports still show
+-- everything; only the "available balance" is cleared. Undoing a handover (admin) stamps
+-- them free again.
+create table if not exists public.handovers (
+  id             uuid primary key default gen_random_uuid(),
+  from_date      date not null,
+  to_date        date not null,
+  collected      numeric not null,
+  expenses       numeric not null,
+  amount         numeric not null,            -- collected minus expenses = money handed over
+  cash           numeric not null default 0,  -- net cash handed over
+  transfer       numeric not null default 0,  -- net transfer handed over
+  entry_count    int not null default 0,
+  expense_count  int not null default 0,
+  note           text,
+  staff_name     text,
+  created_at     timestamptz not null default now()
+);
+
+create table if not exists public.expenses (
+  id            uuid primary key default gen_random_uuid(),
+  amount        numeric not null check (amount > 0),
+  description   text not null check (char_length(trim(description)) between 1 and 200),
+  paid_from     text not null default 'cash' check (paid_from in ('cash', 'transfer')),
+  expense_date  date not null default ((now() at time zone 'Africa/Lagos')::date),
+  staff_id      uuid,
+  staff_name    text,
+  handover_id   uuid references public.handovers (id) on delete set null,
+  created_at    timestamptz not null default now()
+);
+create index if not exists expenses_date_idx on public.expenses (expense_date);
+
+alter table public.entries add column if not exists handover_id uuid references public.handovers (id) on delete set null;
+create index if not exists entries_open_idx on public.entries (created_at) where handover_id is null;
+
+alter table public.handovers enable row level security;
+alter table public.expenses  enable row level security;
+revoke all on public.handovers, public.expenses from anon, authenticated;
+
 -- Seed the single settings row with default PIN 0000 for staff and admin.
 insert into public.settings (id, staff_pin_hash, admin_pin_hash)
 values (1,
@@ -326,6 +367,7 @@ begin
   perform _require_session(p_token, 'staff');
   select * into old_ from entries where id = p_id;
   if not found then raise exception 'NOT_FOUND'; end if;
+  if old_.handover_id is not null then raise exception 'HANDED_OVER_LOCKED'; end if;
   if p_quantity is null or p_quantity < 1 then raise exception 'BAD_QTY'; end if;
   if p_payment_mode is not null and p_payment_mode not in ('cash', 'transfer') then raise exception 'BAD_PAYMENT'; end if;
   select * into s from settings where id = 1;
@@ -361,6 +403,7 @@ begin
   perform _require_session(p_token, 'staff');
   select * into old_ from entries where id = p_id;
   if not found then raise exception 'NOT_FOUND'; end if;
+  if old_.handover_id is not null then raise exception 'HANDED_OVER_LOCKED'; end if;
   insert into audit_log (entry_id, action, before) values (p_id, 'delete', to_jsonb(old_));
   delete from entries where id = p_id;
   return jsonb_build_object('ok', true);
@@ -495,6 +538,8 @@ begin
     'exported_at', now(),
     'rates', get_rates(),
     'entries', coalesce((select jsonb_agg(to_jsonb(e) order by e.created_at) from entries e), '[]'::jsonb),
+    'expenses', coalesce((select jsonb_agg(to_jsonb(x) order by x.created_at) from expenses x), '[]'::jsonb),
+    'handovers', coalesce((select jsonb_agg(to_jsonb(h) order by h.created_at) from handovers h), '[]'::jsonb),
     'audit_log', coalesce((select jsonb_agg(to_jsonb(a) order by a.created_at) from audit_log a), '[]'::jsonb));
 end $$;
 
@@ -503,21 +548,40 @@ create or replace function public.admin_restore(p_token text, p_data jsonb)
 returns jsonb
 language plpgsql security definer set search_path = public
 as $$
-declare n int := 0; e jsonb;
+declare n int := 0; nx int := 0; e jsonb; h jsonb; x jsonb;
 begin
   perform _require_session(p_token, 'admin');
+  -- Handovers first, so restored entries and expenses can point at them.
+  for h in select * from jsonb_array_elements(coalesce(p_data -> 'handovers', '[]'::jsonb)) loop
+    insert into handovers (id, from_date, to_date, collected, expenses, amount, cash, transfer, entry_count, expense_count, note, staff_name, created_at)
+    values ((h ->> 'id')::uuid, (h ->> 'from_date')::date, (h ->> 'to_date')::date, (h ->> 'collected')::numeric,
+            (h ->> 'expenses')::numeric, (h ->> 'amount')::numeric, coalesce((h ->> 'cash')::numeric, 0), coalesce((h ->> 'transfer')::numeric, 0),
+            coalesce((h ->> 'entry_count')::int, 0), coalesce((h ->> 'expense_count')::int, 0), h ->> 'note', nullif(h ->> 'staff_name', ''),
+            coalesce((h ->> 'created_at')::timestamptz, now()))
+    on conflict (id) do nothing;
+  end loop;
   for e in select * from jsonb_array_elements(coalesce(p_data -> 'entries', '[]'::jsonb)) loop
-    insert into entries (id, type, quantity, calculated_price, final_price, adjusted, waste_sheets, note, created_at, updated_at, edited, payment_mode, staff_name)
+    insert into entries (id, type, quantity, calculated_price, final_price, adjusted, waste_sheets, note, created_at, updated_at, edited, payment_mode, staff_name, handover_id)
     values ((e ->> 'id')::uuid, e ->> 'type', (e ->> 'quantity')::int, (e ->> 'calculated_price')::numeric,
             (e ->> 'final_price')::numeric, coalesce((e ->> 'adjusted')::boolean, false),
             coalesce((e ->> 'waste_sheets')::int, 0), e ->> 'note',
             coalesce((e ->> 'created_at')::timestamptz, now()), coalesce((e ->> 'updated_at')::timestamptz, now()),
-            coalesce((e ->> 'edited')::boolean, false), coalesce(nullif(e ->> 'payment_mode', ''), 'cash'), nullif(e ->> 'staff_name', ''))
+            coalesce((e ->> 'edited')::boolean, false), coalesce(nullif(e ->> 'payment_mode', ''), 'cash'), nullif(e ->> 'staff_name', ''),
+            (select hh.id from handovers hh where hh.id = nullif(e ->> 'handover_id', '')::uuid))
     on conflict (id) do nothing;
     if found then n := n + 1; end if;
   end loop;
-  insert into audit_log (action, after) values ('restore', jsonb_build_object('entries_added', n));
-  return jsonb_build_object('ok', true, 'entries_added', n);
+  for x in select * from jsonb_array_elements(coalesce(p_data -> 'expenses', '[]'::jsonb)) loop
+    insert into expenses (id, amount, description, paid_from, expense_date, staff_name, handover_id, created_at)
+    values ((x ->> 'id')::uuid, (x ->> 'amount')::numeric, x ->> 'description', coalesce(nullif(x ->> 'paid_from', ''), 'cash'),
+            (x ->> 'expense_date')::date, nullif(x ->> 'staff_name', ''),
+            (select hh.id from handovers hh where hh.id = nullif(x ->> 'handover_id', '')::uuid),
+            coalesce((x ->> 'created_at')::timestamptz, now()))
+    on conflict (id) do nothing;
+    if found then nx := nx + 1; end if;
+  end loop;
+  insert into audit_log (action, after) values ('restore', jsonb_build_object('entries_added', n, 'expenses_added', nx));
+  return jsonb_build_object('ok', true, 'entries_added', n, 'expenses_added', nx);
 end $$;
 
 -- Daily automatic backup: the app calls this after login. It stores one
@@ -535,7 +599,9 @@ begin
   select count(*) into cnt from entries;
   insert into backups (backup_day, entry_count, data)
   values (today, cnt, jsonb_build_object('rates', get_rates(),
-          'entries', coalesce((select jsonb_agg(to_jsonb(e) order by e.created_at) from entries e), '[]'::jsonb)));
+          'entries', coalesce((select jsonb_agg(to_jsonb(e) order by e.created_at) from entries e), '[]'::jsonb),
+          'expenses', coalesce((select jsonb_agg(to_jsonb(x) order by x.created_at) from expenses x), '[]'::jsonb),
+          'handovers', coalesce((select jsonb_agg(to_jsonb(h) order by h.created_at) from handovers h), '[]'::jsonb)));
   delete from backups where backup_day < today - 60;
   return jsonb_build_object('created', true, 'entries', cnt);
 end $$;
@@ -558,6 +624,165 @@ begin
   perform _require_session(p_token, 'admin');
   select data into d from backups where id = p_id;
   return d;
+end $$;
+
+
+-- --------------------------------------------- expenses and handover (new) ---
+create or replace function public.add_expense(
+  p_token text, p_amount numeric, p_description text, p_paid_from text default 'cash', p_date date default null)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare today date := (now() at time zone 'Africa/Lagos')::date; d date; v_sid uuid; v_sname text; row_ expenses%rowtype;
+begin
+  perform _require_session(p_token, 'staff');
+  select staff_id, staff_name into v_sid, v_sname from sessions where token = p_token;
+  if p_amount is null or p_amount <= 0 then raise exception 'BAD_AMOUNT'; end if;
+  if char_length(trim(coalesce(p_description, ''))) < 1 or char_length(trim(p_description)) > 200 then raise exception 'BAD_DESC'; end if;
+  if p_paid_from not in ('cash', 'transfer') then raise exception 'BAD_PAYMENT'; end if;
+  d := coalesce(p_date, today);
+  if d > today then raise exception 'BAD_DATE'; end if;
+  insert into expenses (amount, description, paid_from, expense_date, staff_id, staff_name)
+  values (p_amount, trim(p_description), p_paid_from, d, v_sid, v_sname) returning * into row_;
+  return to_jsonb(row_);
+end $$;
+
+create or replace function public.delete_expense(p_token text, p_id uuid)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare old_ expenses%rowtype;
+begin
+  perform _require_session(p_token, 'staff');
+  select * into old_ from expenses where id = p_id;
+  if not found then raise exception 'NOT_FOUND'; end if;
+  if old_.handover_id is not null then raise exception 'HANDED_OVER_LOCKED'; end if;
+  insert into audit_log (action, before) values ('expense_delete', to_jsonb(old_));
+  delete from expenses where id = p_id;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Expenses by the day they were made (dates are plain YYYY-MM-DD from the date picker).
+create or replace function public.list_expenses(p_token text, p_from date, p_to date)
+returns setof expenses
+language plpgsql security definer set search_path = public
+as $$
+begin
+  perform _require_session(p_token, 'staff');
+  return query select * from expenses where expense_date between p_from and p_to order by expense_date desc, created_at desc;
+end $$;
+
+-- Totals of everything NOT yet handed over inside a date range (Africa/Lagos days).
+create or replace function public._handover_totals(p_from date, p_to date)
+returns jsonb
+language sql security definer set search_path = public
+as $$
+  select jsonb_build_object(
+    'from_date', p_from, 'to_date', p_to,
+    'collected_cash',     coalesce((select sum(final_price) from entries where handover_id is null and payment_mode = 'cash'
+                                     and (created_at at time zone 'Africa/Lagos')::date between p_from and p_to), 0),
+    'collected_transfer', coalesce((select sum(final_price) from entries where handover_id is null and payment_mode = 'transfer'
+                                     and (created_at at time zone 'Africa/Lagos')::date between p_from and p_to), 0),
+    'entry_count',        (select count(*) from entries where handover_id is null
+                            and (created_at at time zone 'Africa/Lagos')::date between p_from and p_to),
+    'expense_cash',       coalesce((select sum(amount) from expenses where handover_id is null and paid_from = 'cash'
+                                     and expense_date between p_from and p_to), 0),
+    'expense_transfer',   coalesce((select sum(amount) from expenses where handover_id is null and paid_from = 'transfer'
+                                     and expense_date between p_from and p_to), 0),
+    'expense_count',      (select count(*) from expenses where handover_id is null and expense_date between p_from and p_to));
+$$;
+
+-- What is available now (everything not handed over yet, all dates).
+create or replace function public.balance_summary(p_token text)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare t jsonb; since date;
+begin
+  perform _require_session(p_token, 'staff');
+  select least(
+    (select min((created_at at time zone 'Africa/Lagos')::date) from entries where handover_id is null),
+    (select min(expense_date) from expenses where handover_id is null)) into since;
+  t := _handover_totals(coalesce(since, (now() at time zone 'Africa/Lagos')::date), (now() at time zone 'Africa/Lagos')::date);
+  return t || jsonb_build_object('since', since);
+end $$;
+
+create or replace function public.handover_preview(p_token text, p_from date, p_to date)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+begin
+  perform _require_session(p_token, 'staff');
+  if p_from is null or p_to is null or p_from > p_to then raise exception 'BAD_RANGE'; end if;
+  return _handover_totals(p_from, p_to);
+end $$;
+
+create or replace function public.create_handover(p_token text, p_from date, p_to date, p_note text default null)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare t jsonb; v_sname text; row_ handovers%rowtype; today date := (now() at time zone 'Africa/Lagos')::date;
+begin
+  perform _require_session(p_token, 'staff');
+  select staff_name into v_sname from sessions where token = p_token;
+  if p_from is null or p_to is null or p_from > p_to or p_to > today then raise exception 'BAD_RANGE'; end if;
+  t := _handover_totals(p_from, p_to);
+  if (t ->> 'entry_count')::int = 0 and (t ->> 'expense_count')::int = 0 then raise exception 'NOTHING_TO_HAND_OVER'; end if;
+  insert into handovers (from_date, to_date, collected, expenses, amount, cash, transfer, entry_count, expense_count, note, staff_name)
+  values (p_from, p_to,
+          (t ->> 'collected_cash')::numeric + (t ->> 'collected_transfer')::numeric,
+          (t ->> 'expense_cash')::numeric + (t ->> 'expense_transfer')::numeric,
+          (t ->> 'collected_cash')::numeric + (t ->> 'collected_transfer')::numeric - (t ->> 'expense_cash')::numeric - (t ->> 'expense_transfer')::numeric,
+          (t ->> 'collected_cash')::numeric - (t ->> 'expense_cash')::numeric,
+          (t ->> 'collected_transfer')::numeric - (t ->> 'expense_transfer')::numeric,
+          (t ->> 'entry_count')::int, (t ->> 'expense_count')::int, nullif(trim(coalesce(p_note, '')), ''), v_sname)
+  returning * into row_;
+  update entries  set handover_id = row_.id where handover_id is null and (created_at at time zone 'Africa/Lagos')::date between p_from and p_to;
+  update expenses set handover_id = row_.id where handover_id is null and expense_date between p_from and p_to;
+  insert into audit_log (action, after) values ('handover', to_jsonb(row_));
+  return to_jsonb(row_);
+end $$;
+
+create or replace function public.list_handovers(p_token text, p_limit int default 20)
+returns setof handovers
+language plpgsql security definer set search_path = public
+as $$
+begin
+  perform _require_session(p_token, 'staff');
+  return query select * from handovers order by created_at desc limit least(coalesce(p_limit, 20), 200);
+end $$;
+
+-- Admin only: take a handover back. Its entries and expenses count as available again.
+create or replace function public.admin_undo_handover(p_token text, p_id uuid)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare old_ handovers%rowtype;
+begin
+  perform _require_session(p_token, 'admin');
+  select * into old_ from handovers where id = p_id;
+  if not found then raise exception 'NOT_FOUND'; end if;
+  insert into audit_log (action, before) values ('handover_undo', to_jsonb(old_));
+  delete from handovers where id = p_id;   -- entries / expenses fall back to "not handed over"
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- One customer, printing and photocopy together: saved as two normal entries in one go
+-- (all or nothing). Items: [{"type":"print","quantity":3,"final_price":null,"waste":0}, ...]
+create or replace function public.add_entries(p_token text, p_items jsonb, p_payment_mode text default 'cash', p_note text default null)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare it jsonb; res jsonb := '[]'::jsonb;
+begin
+  perform _require_session(p_token, 'staff');
+  if p_items is null or jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) not between 1 and 2 then raise exception 'BAD_ITEMS'; end if;
+  for it in select * from jsonb_array_elements(p_items) loop
+    res := res || jsonb_build_array(public.add_entry(
+      p_token, it ->> 'type', (it ->> 'quantity')::int, nullif(it ->> 'final_price', '')::numeric,
+      coalesce(nullif(it ->> 'waste', '')::int, 0), p_note, p_payment_mode));
+  end loop;
+  return res;
 end $$;
 
 -- ----------------------------------------------------------------- grants --
@@ -585,5 +810,15 @@ grant execute on function
   public.admin_restore(text, jsonb),
   public.ensure_daily_backup(text),
   public.admin_list_backups(text),
-  public.admin_get_backup(text, uuid)
+  public.admin_get_backup(text, uuid),
+  public.add_expense(text, numeric, text, text, date),
+  public.delete_expense(text, uuid),
+  public.list_expenses(text, date, date),
+  public.balance_summary(text),
+  public.handover_preview(text, date, date),
+  public.create_handover(text, date, date, text),
+  public.list_handovers(text, int),
+  public.admin_undo_handover(text, uuid),
+  public.add_entries(text, jsonb, text, text)
 to anon, authenticated;
+revoke all on function public._handover_totals(date, date) from public, anon, authenticated;

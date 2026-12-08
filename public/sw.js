@@ -2,7 +2,7 @@
 // Records are ALWAYS read live from the database (Supabase calls are never touched here).
 // This only keeps the app "shell" so the app opens like an installed app, and shows a clear
 // offline page instead of a browser error when there is no internet.
-const CACHE = 'reprography-shell-v3';
+const CACHE = 'reprography-shell-v4';
 const SHELL = ['/', '/manifest.json', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {

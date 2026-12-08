@@ -8,6 +8,7 @@ import { useToast } from './Toast.jsx';
 import DateRange from './DateRange.jsx';
 import { calcPrice } from '../lib/pricing.js';
 import PaySelect from './PaySelect.jsx';
+import { useExpenses } from './Expenses.jsx';
 import { payOf, payLabel } from '../lib/summary.js';
 
 function Modal({ children, onClose }) {
@@ -63,7 +64,7 @@ function EditModal({ entry, rates, onClose, onSaved }) {
           <input className="field" inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value.replace(/\D/g, ''))} />
         </div>
         <div>
-          <label className="label">Final price (\u20A6)</label>
+          <label className="label">Final price (₦)</label>
           <input className="field" inputMode="numeric"
             value={changedQty && !touchedPrice ? String(suggested) : price}
             onChange={(e) => { setTouchedPrice(true); setPrice(e.target.value.replace(/\D/g, '')); }} />
@@ -134,10 +135,15 @@ export default function Records({ type, rates, refreshKey, onChanged }) {
   const { entries, loading, reload } = useEntries(range.from, range.to, refreshKey);
   const [editing, setEditing] = useState(null);
   const [deleting, setDeleting] = useState(null);
+  const { expenses } = useExpenses(range.from, range.to, refreshKey);
+  const isAll = type === 'all';           // "Both" mode: printing and photocopy together
   const isPrint = type === 'print';
-  const rows = entries.filter((e) => e.type === type);
+  const rows = isAll ? entries : entries.filter((e) => e.type === type);
   const s = summarise(rows);
-  const bucket = isPrint ? s.print : s.photocopy;
+  const bucket = isAll
+    ? { jobs: s.print.jobs + s.photocopy.jobs, qty: null, amount: s.grand }
+    : isPrint ? s.print : s.photocopy;
+  const nothingToDownload = !entries.length && !expenses.length;
   const sp = summarise(rows); // cash/transfer split for this mode only
   const changed = () => { setEditing(null); setDeleting(null); reload(); onChanged?.(); };
 
@@ -148,35 +154,36 @@ export default function Records({ type, rates, refreshKey, onChanged }) {
       <div className="card overflow-hidden">
         <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <div className="h-serif text-lg">{isPrint ? 'Printing' : 'Photocopy'} records</div>
+            <div className="h-serif text-lg">{isAll ? 'All' : isPrint ? 'Printing' : 'Photocopy'} records</div>
             <div className="text-xs text-mute">
-              {bucket.jobs} job(s), {bucket.qty} {isPrint ? 'page(s)' : 'copy(ies)'}, {s.waste} waste sheet(s), <b className="text-navy-900">{naira(bucket.amount)}</b>
+              {bucket.jobs} job(s), {isAll ? `${s.print.qty} page(s) and ${s.photocopy.qty} copy(ies)` : `${bucket.qty} ${isPrint ? 'page(s)' : 'copy(ies)'}`}, {s.waste} waste sheet(s), <b className="text-navy-900">{naira(bucket.amount)}</b>
               <span className="block mt-0.5">Cash {naira(sp.cash)} &middot; Transfer {naira(sp.transfer)}</span>
             </div>
           </div>
           <div className="flex gap-2">
-            <button className="btn-ghost btn-sm" disabled={!entries.length} onClick={() => downloadFullCsv(entries, range.from, range.to)}>Excel/CSV</button>
-            <button className="btn-ghost btn-sm" disabled={!entries.length} onClick={() => downloadFullPdf(entries, range.from, range.to)}>PDF</button>
+            <button className="btn-ghost btn-sm" disabled={nothingToDownload} onClick={() => downloadFullCsv(entries, range.from, range.to, expenses)}>Excel/CSV</button>
+            <button className="btn-ghost btn-sm" disabled={nothingToDownload} onClick={() => downloadFullPdf(entries, range.from, range.to, expenses)}>PDF</button>
           </div>
         </div>
-        <p className="px-4 pb-2 text-[11px] text-mute">Downloads include every printing and photocopy entry in the selected dates.</p>
+        <p className="px-4 pb-2 text-[11px] text-mute">Downloads include every printing and photocopy entry in the selected dates, with the expenses in their own table after them.</p>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px]">
+          <table className="w-full min-w-[760px]">
             <thead>
               <tr>
-                <th>Time</th><th>{isPrint ? 'Pages' : 'Copies'}</th><th>Price</th><th>Waste</th><th>Payment</th><th>By</th><th>Note</th><th />
+                <th>Time</th>{isAll && <th>Type</th>}<th>{isAll ? 'Qty' : isPrint ? 'Pages' : 'Copies'}</th><th>Price</th><th>Waste</th><th>Payment</th><th>By</th><th>Note</th><th />
               </tr>
             </thead>
             <tbody>
-              {loading && <tr><td colSpan={8} className="text-center text-mute py-8">Loading...</td></tr>}
-              {!loading && rows.length === 0 && <tr><td colSpan={8} className="text-center text-mute py-8">No {isPrint ? 'printing' : 'photocopy'} records for these dates.</td></tr>}
+              {loading && <tr><td colSpan={9} className="text-center text-mute py-8">Loading...</td></tr>}
+              {!loading && rows.length === 0 && <tr><td colSpan={9} className="text-center text-mute py-8">No {isAll ? '' : isPrint ? 'printing ' : 'photocopy '}records for these dates.</td></tr>}
               {rows.map((e) => (
                 <tr key={e.id}>
                   <td className="whitespace-nowrap">
                     <div className="font-semibold">{range.from === range.to ? fmtTime(e.created_at) : fmtDateTime(e.created_at)}</div>
                     {e.edited && <div className="text-[11px] text-gold-600 font-bold">Edited {fmtTime(e.updated_at)}</div>}
                   </td>
+                  {isAll && <td className="font-semibold">{e.type === 'print' ? 'Printing' : 'Photocopy'}</td>}
                   <td className="font-bold">{e.quantity}</td>
                   <td className="whitespace-nowrap">
                     <div className="font-extrabold text-navy-900">{naira(e.final_price)}</div>
@@ -189,10 +196,12 @@ export default function Records({ type, rates, refreshKey, onChanged }) {
                   <td className="whitespace-nowrap text-sm">{e.staff_name || <span className="text-mute">-</span>}</td>
                   <td className="max-w-[200px] break-words">{e.note || <span className="text-mute">-</span>}</td>
                   <td className="whitespace-nowrap">
-                    <div className="flex gap-1.5">
-                      <button className="btn-ghost btn-sm" onClick={() => setEditing(e)}>Edit</button>
-                      <button className="btn-sm btn rounded-lg bg-red-50 text-red-700 border border-red-200" onClick={() => setDeleting(e)}>Delete</button>
-                    </div>
+                    {e.handover_id ? <span className="text-[11px] font-bold text-mute">Handed over</span> : (
+                      <div className="flex gap-1.5">
+                        <button className="btn-ghost btn-sm" onClick={() => setEditing(e)}>Edit</button>
+                        <button className="btn-sm btn rounded-lg bg-red-50 text-red-700 border border-red-200" onClick={() => setDeleting(e)}>Delete</button>
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))}

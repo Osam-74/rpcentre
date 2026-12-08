@@ -1,9 +1,12 @@
-import React, { useState } from 'react';
-import { naira, ymd, rangeLabel } from '../lib/format.js';
-import { summarise, summariseByStaff } from '../lib/summary.js';
+import React, { useEffect, useState } from 'react';
+import { api } from '../lib/api.js';
+import { naira, ymd, rangeLabel, fmtDateShort } from '../lib/format.js';
+import { summarise, summariseByStaff, summariseExpenses } from '../lib/summary.js';
+import { useSession } from '../lib/session.jsx';
 import { downloadFullCsv, downloadFullPdf, downloadSummaryCsv, downloadSummaryPdf } from '../lib/exports.js';
 import DateRange from './DateRange.jsx';
 import { useEntries } from './Records.jsx';
+import { useExpenses } from './Expenses.jsx';
 
 function Block({ title, jobs, qtyLabel, qty, amount }) {
   return (
@@ -21,9 +24,14 @@ function Block({ title, jobs, qtyLabel, qty, amount }) {
 export default function Summary({ refreshKey }) {
   const today = ymd();
   const [range, setRange] = useState({ from: today, to: today });
+  const { token } = useSession();
   const { entries, loading } = useEntries(range.from, range.to, refreshKey);
+  const { expenses } = useExpenses(range.from, range.to, refreshKey);
+  const [handovers, setHandovers] = useState([]);
+  useEffect(() => { api.listHandovers(token, 10).then((r) => setHandovers(r || [])).catch(() => setHandovers([])); }, [token, refreshKey]);
   const s = summarise(entries);
-  const none = !entries.length;
+  const x = summariseExpenses(expenses);
+  const none = !entries.length && !expenses.length;
   const staffRows = summariseByStaff(entries);
 
   return (
@@ -39,6 +47,15 @@ export default function Summary({ refreshKey }) {
         <div className="grid grid-cols-2 gap-3 text-center">
           <div className="rounded-xl bg-emerald-50 py-3"><div className="text-2xl font-black text-emerald-800">{naira(s.cash)}</div><div className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Cash</div></div>
           <div className="rounded-xl bg-navy-100 py-3"><div className="text-2xl font-black text-navy-900">{naira(s.transfer)}</div><div className="text-[11px] font-bold uppercase tracking-wider text-navy-800">Transfer</div></div>
+        </div>
+      </div>
+
+      <div className="card p-5">
+        <div className="h-serif text-lg mb-3">Expenses and balance</div>
+        <div className="space-y-2 text-sm">
+          <div className="flex justify-between"><span className="text-mute">Collected (grand total)</span><b>{naira(s.grand)}</b></div>
+          <div className="flex justify-between"><span className="text-mute">Expenses ({x.count})</span><b>-{naira(x.total)}</b></div>
+          <div className="flex justify-between border-t border-navy-800/10 pt-2"><span className="font-bold text-navy-900">Balance after expenses</span><b className="text-lg text-navy-900">{naira(s.grand - x.total)}</b></div>
         </div>
       </div>
 
@@ -71,19 +88,37 @@ export default function Summary({ refreshKey }) {
         <div>
           <div className="h-serif text-base mb-2">Summary table</div>
           <div className="flex gap-2">
-            <button className="btn-navy flex-1" disabled={none} onClick={() => downloadSummaryCsv(entries, range.from, range.to)}>Excel/CSV</button>
-            <button className="btn-navy flex-1" disabled={none} onClick={() => downloadSummaryPdf(entries, range.from, range.to)}>PDF</button>
+            <button className="btn-navy flex-1" disabled={none} onClick={() => downloadSummaryCsv(entries, range.from, range.to, expenses)}>Excel/CSV</button>
+            <button className="btn-navy flex-1" disabled={none} onClick={() => downloadSummaryPdf(entries, range.from, range.to, expenses)}>PDF</button>
           </div>
         </div>
         <div>
           <div className="h-serif text-base mb-2">Full table (every entry with prices)</div>
           <div className="flex gap-2">
-            <button className="btn-ghost flex-1" disabled={none} onClick={() => downloadFullCsv(entries, range.from, range.to)}>Excel/CSV</button>
-            <button className="btn-ghost flex-1" disabled={none} onClick={() => downloadFullPdf(entries, range.from, range.to)}>PDF</button>
+            <button className="btn-ghost flex-1" disabled={none} onClick={() => downloadFullCsv(entries, range.from, range.to, expenses)}>Excel/CSV</button>
+            <button className="btn-ghost flex-1" disabled={none} onClick={() => downloadFullPdf(entries, range.from, range.to, expenses)}>PDF</button>
           </div>
         </div>
-        {none && !loading && <p className="text-xs text-mute">No entries in these dates, so there is nothing to download.</p>}
+        {none && !loading && <p className="text-xs text-mute">No entries or expenses in these dates, so there is nothing to download.</p>}
+        <p className="text-xs text-mute">Expenses come in their own table after the records, listed by the date they were made.</p>
       </div>
+
+      {handovers.length > 0 && (
+        <div className="card p-5">
+          <div className="h-serif text-lg mb-3">Recent handovers</div>
+          <ul className="divide-y divide-navy-800/10">
+            {handovers.map((h) => (
+              <li key={h.id} className="py-2.5 text-sm flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="font-bold">{rangeLabel(String(h.from_date), String(h.to_date))}</div>
+                  <div className="text-xs text-mute">By {h.staff_name || 'unknown'} &middot; {fmtDateShort(String(h.created_at).slice(0, 10))}{h.note ? ` · ${h.note}` : ''}</div>
+                </div>
+                <b className="text-navy-900 whitespace-nowrap">{naira(h.amount)}</b>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }

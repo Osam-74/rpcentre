@@ -150,6 +150,7 @@ function StaffManager({ onChanged }) {
 const ACTION_LABEL = {
   edit: 'Edited entry', delete: 'Deleted entry', pin_reset: 'Staff PIN reset', staff_add: 'Staff added', staff_rename: 'Staff renamed', staff_remove: 'Staff removed', staff_restore: 'Staff restored', admin_pin_change: 'Admin PIN changed',
   rates_change: 'Rates changed', restore: 'Backup restored',
+  handover: 'Funds handed over', handover_undo: 'Handover undone', expense_delete: 'Deleted expense',
 };
 
 function describe(a) {
@@ -166,7 +167,10 @@ function describe(a) {
   }
   if (a.action === 'delete') return `${kind}: ${b.quantity} x, ${naira(b.final_price)}, ${b.payment_mode || 'cash'} (saved ${fmtDateTime(b.created_at)})`;
   if (a.action === 'rates_change') return `Print ${naira(b.print_bundle_price)}/${naira(b.print_single_price)}, Copy ${naira(b.copy_bundle_price)}/${naira(b.copy_single_price)} to Print ${naira(n.print_bundle_price)}/${naira(n.print_single_price)}, Copy ${naira(n.copy_bundle_price)}/${naira(n.copy_single_price)}`;
-  if (a.action === 'restore') return `${n.entries_added} entries added`;
+  if (a.action === 'restore') return `${n.entries_added} entries added${n.expenses_added ? `, ${n.expenses_added} expenses added` : ''}`;
+  if (a.action === 'handover') return `${fmtDateShort(String(n.from_date))} to ${fmtDateShort(String(n.to_date))}: ${naira(n.amount)} (${n.staff_name || 'unknown'})`;
+  if (a.action === 'handover_undo') return `${fmtDateShort(String(b.from_date))} to ${fmtDateShort(String(b.to_date))}: ${naira(b.amount)} counts as available again`;
+  if (a.action === 'expense_delete') return `${naira(b.amount)}, ${b.description}, ${fmtDateShort(String(b.expense_date))}`;
   if (a.action === 'staff_add' || a.action === 'staff_remove' || a.action === 'staff_restore') return n.name || '';
   if (a.action === 'staff_rename') return `${b.name} to ${n.name}`;
   if (a.action === 'pin_reset') return n.name ? `${n.name} (temporary PIN set)` : '';
@@ -197,6 +201,39 @@ function Audit({ refreshKey }) {
   );
 }
 
+function Handovers({ onChanged }) {
+  const { token } = useSession();
+  const toast = useToast();
+  const [list, setList] = useState(null);
+  const [confirmId, setConfirmId] = useState(null);
+  const load = useCallback(() => api.listHandovers(token, 30).then(setList).catch(() => setList([])), [token]);
+  useEffect(() => { load(); }, [load]);
+  const undo = async (h) => {
+    try { await api.admin.undoHandover(token, h.id); toast('Handover undone. Those days count as available again.'); setConfirmId(null); load(); onChanged?.(); }
+    catch (e) { toast(e.message, 'err'); }
+  };
+  if (!list) return <p className="text-sm text-mute">Loading...</p>;
+  if (!list.length) return <p className="text-sm text-mute">No funds have been handed over yet.</p>;
+  return (
+    <ul className="divide-y divide-navy-800/10 border border-navy-800/10 rounded-xl px-3">
+      {list.map((h) => (
+        <li key={h.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="font-bold text-navy-900">{fmtDateShort(String(h.from_date))} to {fmtDateShort(String(h.to_date))}: {naira(h.amount)}</div>
+            <div className="text-xs text-mute">By {h.staff_name || 'unknown'} &middot; {fmtDateTime(h.created_at)} &middot; {h.entry_count} entries, {h.expense_count} expenses{h.note ? ` · ${h.note}` : ''}</div>
+          </div>
+          {confirmId === h.id ? (
+            <div className="flex gap-1.5">
+              <button className="btn-danger btn-sm" onClick={() => undo(h)}>Yes, undo</button>
+              <button className="btn-ghost btn-sm" onClick={() => setConfirmId(null)}>Cancel</button>
+            </div>
+          ) : <button className="btn-ghost btn-sm" onClick={() => setConfirmId(h.id)}>Undo handover</button>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function Backups() {
   const { token } = useSession();
   const toast = useToast();
@@ -217,7 +254,7 @@ function Backups() {
       const data = JSON.parse(await file.text());
       if (!Array.isArray(data.entries)) throw new Error('This is not a valid backup file.');
       const r = await api.admin.restore(token, data);
-      toast(`Restore done. ${r.entries_added} missing entries added.`);
+      toast(`Restore done. ${r.entries_added} missing entries${r.expenses_added ? ` and ${r.expenses_added} expenses` : ''} added.`);
     } catch (e) { toast(e.message || 'Could not restore.', 'err'); }
   };
   const dlDaily = async (b) => {
@@ -261,8 +298,7 @@ export default function AdminApp() {
   return (
     <div className="pb-16">
       <Header right={<Link to="/" className="btn-ghost btn-sm !py-2.5 !text-navy-900">Staff app</Link>} />
-      <main className="mx-auto max-w-3xl px-4 mt-4 space-y-4">
-        <div className="rounded-xl bg-gold-100 text-navy-900 px-4 py-2.5 text-sm font-bold">Admin area</div>
+      <main className="mx-auto max-w-3xl px-4 -mt-7 space-y-4">
 
         <Section title="Staff" hint="Add the people who use the app. Each has their own PIN and is welcomed by name.">
           <StaffManager onChanged={bumpAudit} />
@@ -272,6 +308,7 @@ export default function AdminApp() {
         <Section title="Pricing rules" hint="New rates apply to new entries only. Old entries keep the price they were saved with.">
           <RatesForm key={JSON.stringify(rates)} rates={rates} onSaved={setRates} />
         </Section>
+        <Section title="Handovers" hint="Funds handed over by staff. Undoing one makes its entries and expenses editable and available again."><Handovers onChanged={bumpAudit} /></Section>
         <Section title="Export and backup"><Backups /></Section>
         <Section title="Audit trail" hint="Every edit and delete, with what changed and when."><Audit refreshKey={auditKey} /></Section>
       </main>

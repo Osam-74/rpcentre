@@ -4,15 +4,6 @@ import { naira } from '../lib/format.js';
 import { useSession } from '../lib/session.jsx';
 import { useToast } from './Toast.jsx';
 
-function Rate({ label, value }) {
-  return (
-    <div className="flex items-baseline justify-between gap-2 sm:block">
-      <div className="text-[11px] font-bold uppercase tracking-wider text-mute">{label}</div>
-      <div className="text-lg font-extrabold text-navy-900">{naira(value)}</div>
-    </div>
-  );
-}
-
 // Rates editor. Used by the staff app (asks for admin PIN) and the admin area.
 export function RatesForm({ rates, onSaved, onCancel }) {
   const { token } = useSession();
@@ -36,7 +27,7 @@ export function RatesForm({ rates, onSaved, onCancel }) {
 
   const F = ({ k, label }) => (
     <div>
-      <label className="label">{label} (\u20A6)</label>
+      <label className="label">{label} (₦)</label>
       <input className="field" inputMode="numeric" value={v[k]} onChange={set(k)} />
     </div>
   );
@@ -63,21 +54,24 @@ export function RatesForm({ rates, onSaved, onCancel }) {
   );
 }
 
-export default function PricingBar({ rates, onRatesChange }) {
+export default function PricingBar({ rates, onRatesChange, mode = 'both' }) {
   const [open, setOpen] = useState(false);
+  const items = [
+    ...(mode !== 'photocopy' ? [['Print 1 page', rates.print_single_price], ['Print 2 pages', rates.print_bundle_price]] : []),
+    ...(mode !== 'print' ? [['Copy 1', rates.copy_single_price], ['Copy 3', rates.copy_bundle_price]] : []),
+  ];
   return (
     <>
-      <div className="card px-4 py-3 mt-4">
-        <div className="flex items-center justify-between mb-2">
-          <div className="text-[11px] font-extrabold uppercase tracking-[0.14em] text-navy-800">Current pricing</div>
-          <button onClick={() => setOpen(true)} className="btn-ghost btn-sm">Edit</button>
+      <div className="card px-4 py-3 flex items-center gap-3">
+        <div className="flex-1 flex flex-wrap gap-2" aria-label="Current pricing">
+          {items.map(([label, value]) => (
+            <span key={label} className="rounded-xl bg-navy-50 px-3 py-1.5">
+              <span className="block text-[10px] font-bold uppercase tracking-wider text-mute">{label}</span>
+              <b className="text-navy-900">{naira(value)}</b>
+            </span>
+          ))}
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-2">
-          <Rate label="Printing: 2 pages" value={rates.print_bundle_price} />
-          <Rate label="Printing: 1 page" value={rates.print_single_price} />
-          <Rate label="Photocopy: 3 copies" value={rates.copy_bundle_price} />
-          <Rate label="Photocopy: 1 copy" value={rates.copy_single_price} />
-        </div>
+        <button onClick={() => setOpen(true)} className="btn-ghost btn-sm shrink-0">Edit rates</button>
       </div>
       {open && (
         <div className="fixed inset-0 z-[9000] bg-navy-950/60 flex items-end sm:items-center justify-center p-3" onClick={() => setOpen(false)}>
