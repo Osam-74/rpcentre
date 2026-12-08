@@ -9,9 +9,12 @@ export default function Header({ right }) {
     <header className="text-white bg-navy-900 rounded-b-[28px]">
       <div className="mx-auto max-w-5xl px-4 pt-4 pb-12">
         <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="text-xs sm:text-sm text-white/75 truncate">Federal College of Education, Iwo</div>
-            <div className="text-lg sm:text-xl font-extrabold tracking-tight leading-tight">Reprography <span className="text-gold-500">Center</span></div>
+          <div className="min-w-0 flex items-center gap-3">
+            <div className="h-11 w-11 shrink-0 rounded-2xl bg-gold-500 text-navy-950 font-black grid place-items-center" aria-hidden="true">RC</div>
+            <div className="min-w-0">
+              <div className="text-xs sm:text-sm text-white/75 truncate">Federal College of Education, Iwo</div>
+              <div className="text-lg sm:text-xl font-extrabold tracking-tight leading-tight">Reprography <span className="text-gold-500">Center</span></div>
+            </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             {right}

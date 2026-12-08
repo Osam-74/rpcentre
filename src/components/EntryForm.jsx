@@ -5,6 +5,7 @@ import { naira } from '../lib/format.js';
 import { useSession } from '../lib/session.jsx';
 import { useToast } from './Toast.jsx';
 import PaySelect from './PaySelect.jsx';
+import RateChips from './RateChips.jsx';
 
 export default function EntryForm({ type, rates, onSaved }) {
   const { token } = useSession();
@@ -57,6 +58,10 @@ export default function EntryForm({ type, rates, onSaved }) {
 
   return (
     <form onSubmit={submit} className="card p-5 space-y-5">
+      <div>
+        <span className="label">Rates</span>
+        <RateChips type={type} rates={rates} />
+      </div>
       <div role="radiogroup" aria-label="Enter by" className="grid grid-cols-2 gap-1 rounded-xl bg-navy-50 border border-navy-800/10 p-1">
         {[['qty', isPrint ? 'By pages' : 'By copies'], ['price', 'By price']].map(([k, label]) => (
           <button key={k} type="button" role="radio" aria-checked={by === k} onClick={() => setBy(k)}
@@ -67,8 +72,14 @@ export default function EntryForm({ type, rates, onSaved }) {
       {!byPrice ? (
         <div>
           <label className="label">{isPrint ? 'Number of pages' : 'Number of copies'}</label>
-          <input className="field !text-3xl !py-4 text-center" inputMode="numeric" autoFocus value={qty}
-            onChange={(e) => setQty(e.target.value.replace(/\D/g, '').slice(0, 5))} placeholder="0" />
+          <div className="flex items-stretch gap-3">
+            <button type="button" aria-label={`One ${unitOne} less`} onClick={() => setQty(String(Math.max(0, q - 1) || ''))}
+              className="w-14 shrink-0 rounded-2xl border border-navy-800/20 bg-white text-navy-800 text-3xl font-bold active:scale-95 transition">&minus;</button>
+            <input className="field !text-3xl !py-4 text-center min-w-0" inputMode="numeric" autoFocus value={qty}
+              onChange={(e) => setQty(e.target.value.replace(/\D/g, '').slice(0, 5))} placeholder="0" />
+            <button type="button" aria-label={`One ${unitOne} more`} onClick={() => setQty(String(Math.min(99999, q + 1)))}
+              className="w-14 shrink-0 rounded-2xl border border-navy-800/20 bg-white text-navy-800 text-3xl font-bold active:scale-95 transition">+</button>
+          </div>
         </div>
       ) : (
         <div>
@@ -90,7 +101,7 @@ export default function EntryForm({ type, rates, onSaved }) {
 
       <div className="rounded-2xl bg-navy-50 border border-navy-800/10 p-4 text-center">
         <div className="text-[11px] font-bold uppercase tracking-wider text-mute">Price</div>
-        <div className={`font-serif text-4xl font-black text-navy-900`}>{naira(final || 0)}</div>
+        <div className="text-[40px] leading-tight font-black tracking-tight text-navy-900">{naira(final || 0)}</div>
         {adjusted && (
           <div className="mt-1 text-sm text-mute">
             Standard price: <span className="line-through">{naira(calc)}</span>

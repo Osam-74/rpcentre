@@ -5,7 +5,6 @@ import { endOfDayISO, naira, startOfDayISO, ymd } from '../lib/format.js';
 import { summarise, summariseExpenses } from '../lib/summary.js';
 import { useSession } from '../lib/session.jsx';
 import Header from '../components/Header.jsx';
-import PricingBar from '../components/PricingBar.jsx';
 import EntryForm from '../components/EntryForm.jsx';
 import CombinedForm from '../components/CombinedForm.jsx';
 import BalanceCard from '../components/BalanceCard.jsx';
@@ -53,11 +52,18 @@ function Stat({ label, value }) {
 
 export default function StaffApp() {
   const { token } = useSession();
-  const [rates, setRates] = useState(DEFAULT_RATES);
+  const [rates, setRates] = useState(DEFAULT_RATES); // read-only here; edited in the Admin area
   const [mode, setMode] = useState('print');     // print | photocopy | both
   const [tab, setTab] = useState('entry');       // entry | records | expenses | summary
   const [refresh, setRefresh] = useState(0);
   const [today, setToday] = useState(null);
+
+  // Printing / Photocopy / Both only matter for Entry and Records. If the person is on a tab
+  // that is not about one service (Expenses, Summary), switching service goes back to Entry.
+  const changeMode = (m) => {
+    setMode(m);
+    if (tab === 'expenses' || tab === 'summary') setTab('entry');
+  };
 
   const bump = useCallback(() => setRefresh((n) => n + 1), []);
 
@@ -103,8 +109,7 @@ export default function StaffApp() {
           </section>
         )}
 
-        <PricingBar rates={rates} onRatesChange={setRates} mode={tab === 'entry' ? mode : 'both'} />
-        <ModeSwitch value={mode} onChange={setMode} />
+        <ModeSwitch value={mode} onChange={changeMode} />
         <TabBar value={tab} onChange={setTab} />
 
         <div>

@@ -5,6 +5,7 @@ import { naira } from '../lib/format.js';
 import { useSession } from '../lib/session.jsx';
 import { useToast } from './Toast.jsx';
 import PaySelect from './PaySelect.jsx';
+import RateChips from './RateChips.jsx';
 
 const digits = (set, max) => (e) => set(e.target.value.replace(/\D/g, '').slice(0, max));
 
@@ -89,6 +90,10 @@ export default function CombinedForm({ rates, onSaved }) {
 
   return (
     <form onSubmit={submit} className="card p-5 space-y-5">
+      <div>
+        <span className="label">Rates</span>
+        <RateChips type="both" rates={rates} />
+      </div>
       <div role="radiogroup" aria-label="Enter by" className="grid grid-cols-2 gap-1 rounded-2xl bg-navy-50 border border-navy-800/10 p-1">
         {[['qty', 'By pages / copies'], ['price', 'By price']].map(([k, label]) => (
           <button key={k} type="button" role="radio" aria-checked={by === k} onClick={() => { setBy(k); setPv(''); setCv(''); }}

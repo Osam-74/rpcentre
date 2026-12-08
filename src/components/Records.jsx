@@ -167,7 +167,7 @@ export default function Records({ type, rates, refreshKey, onChanged }) {
         </div>
         <p className="px-4 pb-2 text-[11px] text-mute">Downloads include every printing and photocopy entry in the selected dates, with the expenses in their own table after them.</p>
 
-        <div className="overflow-x-auto">
+        <div className="hidden sm:block overflow-x-auto">
           <table className="w-full min-w-[760px]">
             <thead>
               <tr>
@@ -207,6 +207,47 @@ export default function Records({ type, rates, refreshKey, onChanged }) {
               ))}
             </tbody>
           </table>
+        </div>
+
+        {/* Phones: one card per entry instead of a wide table */}
+        <div className="sm:hidden border-t border-navy-800/10">
+          {loading && <p className="text-center text-mute py-8 text-sm">Loading...</p>}
+          {!loading && rows.length === 0 && <p className="text-center text-mute py-8 text-sm">No {isAll ? '' : isPrint ? 'printing ' : 'photocopy '}records for these dates.</p>}
+          <ul className="divide-y divide-navy-800/10">
+            {rows.map((e) => (
+              <li key={e.id} className="px-4 py-3.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-bold text-ink">
+                      {e.quantity} {e.type === 'print' ? (e.quantity === 1 ? 'page' : 'pages') : (e.quantity === 1 ? 'copy' : 'copies')}
+                      {isAll && <span className="ml-2 text-xs font-bold text-navy-700">{e.type === 'print' ? 'Printing' : 'Photocopy'}</span>}
+                    </div>
+                    <div className="text-xs text-mute mt-0.5">
+                      {range.from === range.to ? fmtTime(e.created_at) : fmtDateTime(e.created_at)}
+                      {e.edited ? ' · Edited' : ''}{e.staff_name ? ` · ${e.staff_name}` : ''}
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="text-lg font-extrabold text-navy-900">{naira(e.final_price)}</div>
+                    {e.adjusted && <div className="text-[10px] text-mute/70 line-through leading-tight">{naira(e.calculated_price)}</div>}
+                  </div>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                  <span className={`rounded-full font-bold px-2 py-0.5 ${payOf(e) === 'transfer' ? 'bg-navy-100 text-navy-800' : 'bg-emerald-50 text-emerald-700'}`}>{payLabel(payOf(e))}</span>
+                  {e.waste_sheets > 0 && <span className="text-mute">Waste {e.waste_sheets}</span>}
+                  {e.note && <span className="text-mute break-words">{e.note}</span>}
+                </div>
+                <div className="mt-2.5">
+                  {e.handover_id ? <span className="text-[11px] font-bold text-mute">Handed over</span> : (
+                    <div className="flex gap-2">
+                      <button className="btn-ghost btn-sm" onClick={() => setEditing(e)}>Edit</button>
+                      <button className="btn-sm btn rounded-lg bg-red-50 text-red-700 border border-red-200" onClick={() => setDeleting(e)}>Delete</button>
+                    </div>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
         </div>
       </div>
 

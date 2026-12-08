@@ -53,34 +53,3 @@ export function RatesForm({ rates, onSaved, onCancel }) {
     </form>
   );
 }
-
-export default function PricingBar({ rates, onRatesChange, mode = 'both' }) {
-  const [open, setOpen] = useState(false);
-  const items = [
-    ...(mode !== 'photocopy' ? [['Print 1 page', rates.print_single_price], ['Print 2 pages', rates.print_bundle_price]] : []),
-    ...(mode !== 'print' ? [['Copy 1', rates.copy_single_price], ['Copy 3', rates.copy_bundle_price]] : []),
-  ];
-  return (
-    <>
-      <div className="card px-4 py-3 flex items-center gap-3">
-        <div className="flex-1 flex flex-wrap gap-2" aria-label="Current pricing">
-          {items.map(([label, value]) => (
-            <span key={label} className="rounded-xl bg-navy-50 px-3 py-1.5">
-              <span className="block text-[10px] font-bold uppercase tracking-wider text-mute">{label}</span>
-              <b className="text-navy-900">{naira(value)}</b>
-            </span>
-          ))}
-        </div>
-        <button onClick={() => setOpen(true)} className="btn-ghost btn-sm shrink-0">Edit rates</button>
-      </div>
-      {open && (
-        <div className="fixed inset-0 z-[9000] bg-navy-950/60 flex items-end sm:items-center justify-center p-3" onClick={() => setOpen(false)}>
-          <div className="card p-5 w-full max-w-md pop" onClick={(e) => e.stopPropagation()}>
-            <h2 className="h-serif text-xl mb-4">Edit pricing</h2>
-            <RatesForm rates={rates} onCancel={() => setOpen(false)} onSaved={(r) => { onRatesChange(r); setOpen(false); }} />
-          </div>
-        </div>
-      )}
-    </>
-  );
-}

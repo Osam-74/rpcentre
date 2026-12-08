@@ -95,7 +95,7 @@ export default function Expenses({ refreshKey, onChanged }) {
             <span className="block mt-0.5">From cash {naira(sum.cash)} &middot; From transfer {naira(sum.transfer)}</span>
           </div>
         </div>
-        <div className="overflow-x-auto">
+        <div className="hidden sm:block overflow-x-auto">
           <table className="w-full min-w-[620px]">
             <thead><tr><th>Date</th><th>Description</th><th>Paid from</th><th>By</th><th>Amount</th><th /></tr></thead>
             <tbody>
@@ -123,6 +123,33 @@ export default function Expenses({ refreshKey, onChanged }) {
               ))}
             </tbody>
           </table>
+        </div>
+        <div className="sm:hidden border-t border-navy-800/10">
+          {loading && <p className="text-center text-mute py-8 text-sm">Loading...</p>}
+          {!loading && expenses.length === 0 && <p className="text-center text-mute py-8 text-sm">No expenses for these dates.</p>}
+          <ul className="divide-y divide-navy-800/10">
+            {expenses.map((x) => (
+              <li key={x.id} className="px-4 py-3.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-bold text-ink break-words">{x.description}</div>
+                    <div className="text-xs text-mute mt-0.5">{fmtDateShort(String(x.expense_date))}{x.staff_name ? ` · ${x.staff_name}` : ''}</div>
+                  </div>
+                  <div className="text-lg font-extrabold text-navy-900 shrink-0">{naira(x.amount)}</div>
+                </div>
+                <div className="mt-2 flex items-center gap-2">
+                  <span className={`rounded-full text-xs font-bold px-2 py-0.5 ${paidFromOf(x) === 'transfer' ? 'bg-navy-100 text-navy-800' : 'bg-emerald-50 text-emerald-700'}`}>{payLabel(paidFromOf(x))}</span>
+                  {x.handover_id ? <span className="text-[11px] font-bold text-mute">Handed over</span>
+                    : confirmId === x.id ? (
+                      <>
+                        <button className="btn-danger btn-sm" onClick={() => del(x)}>Delete</button>
+                        <button className="btn-ghost btn-sm" onClick={() => setConfirmId(null)}>Keep</button>
+                      </>
+                    ) : <button className="btn-sm btn rounded-lg bg-red-50 text-red-700 border border-red-200" onClick={() => setConfirmId(x.id)}>Delete</button>}
+                </div>
+              </li>
+            ))}
+          </ul>
         </div>
       </div>
     </div>
