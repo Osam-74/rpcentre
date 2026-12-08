@@ -50,3 +50,27 @@ describe('reports carry the expenses in their own table after the records', () =
     expect(csv).toContain('Balance after expenses,,,-270');
   });
 });
+
+describe('report row order and edit markers', () => {
+  const at = (iso, note, extra = {}) => ({ ...entry('print', 1, 100), created_at: iso, note, ...extra });
+  // newest first, like the app screens
+  const entries = [
+    at('2026-12-04T10:00:00Z', 'NEWEST'),
+    at('2026-12-03T10:00:00Z', 'MIDDLE', { edited: true, adjusted: true, calculated_price: 150, final_price: 100 }),
+    at('2026-12-02T10:00:00Z', 'OLDEST'),
+  ];
+  it('lists the oldest transaction first in the full report', () => {
+    const csv = fullCsv(entries);
+    expect(csv.indexOf('OLDEST')).toBeLessThan(csv.indexOf('MIDDLE'));
+    expect(csv.indexOf('MIDDLE')).toBeLessThan(csv.indexOf('NEWEST'));
+  });
+  it('does not change the totals', () => {
+    expect(fullCsv(entries)).toContain('Grand total,,,300,');
+  });
+  it('shows nothing that reveals an edit (no Edited text, no calculated-price column)', () => {
+    const csv = fullCsv(entries);
+    expect(csv).not.toMatch(/edited/i);
+    expect(csv).not.toMatch(/calculated/i);
+    expect(csv).not.toContain('150');
+  });
+});

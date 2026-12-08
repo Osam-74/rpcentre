@@ -120,8 +120,8 @@ describe('per-staff summary and export columns', () => {
     const hi = rows.findIndex((r) => r[0] === 'Date and time');
     const head = rows[hi];
     expect(head).toContain('Logged by');
-    expect(head).toHaveLength(9);
-    rows.slice(hi).filter((r) => r.length > 1 || r[0] !== '').forEach((r) => expect(r).toHaveLength(9));
+    expect(head).toHaveLength(8);
+    rows.slice(hi).filter((r) => r.length > 1 || r[0] !== '').forEach((r) => expect(r).toHaveLength(8));
     expect(rows.slice(hi + 1, hi + 1 + entries.length).map((r) => r[7]).sort()).toEqual(['Ada', 'Ada', 'Bola', 'Not recorded']);
   });
 

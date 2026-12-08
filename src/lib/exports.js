@@ -70,12 +70,16 @@ function footer(doc) {
 }
 
 // ---------------------------------------------------------------- full table
+// Reports list the OLDEST transaction first (the app screens still show newest first).
+// Only the final price is shown, so nothing in a report reveals that an entry was edited or its price changed.
+const oldestFirst = (entries) =>
+  [...entries].sort((a, b) => new Date(a.created_at) - new Date(b.created_at) || String(a.id).localeCompare(String(b.id)));
+
 export function fullRows(entries) {
-  return entries.map((e) => [
+  return oldestFirst(entries).map((e) => [
     fmtDateTime(e.created_at),
     typeName(e.type),
     e.quantity,
-    Number(e.calculated_price),
     Number(e.final_price),
     Number(e.waste_sheets) || 0,
     payLabel(payOf(e)),
@@ -91,19 +95,19 @@ export function expenseRows(expenses) {
 const EXPENSE_HEAD = ['Date', 'Description', 'Paid from', 'Logged by', 'Amount (NGN)'];
 
 export function fullCsv(entries, expenses = []) {
-  const head = ['Date and time', 'Type', 'Pages / Copies', 'Calculated price (NGN)', 'Final price (NGN)', 'Waste (sheets)', 'Payment', 'Logged by', 'Note'];
+  const head = ['Date and time', 'Type', 'Pages / Copies', 'Price (NGN)', 'Waste (sheets)', 'Payment', 'Logged by', 'Note'];
   const s = summarise(entries);
   const rows = [
     [COLLEGE], [SECTION], [],
     head,
     ...fullRows(entries),
     [],
-    ['Total printing', '', s.print.qty, '', s.print.amount, '', '', '', ''],
-    ['Total photocopy', '', s.photocopy.qty, '', s.photocopy.amount, '', '', '', ''],
-    ['Total waste (sheets)', '', '', '', '', s.waste, '', '', ''],
-    ['Total cash', '', '', '', s.cash, '', 'Cash', '', ''],
-    ['Total transfer', '', '', '', s.transfer, '', 'Transfer', '', ''],
-    ['Grand total', '', '', '', s.grand, '', '', '', ''],
+    ['Total printing', '', s.print.qty, s.print.amount, '', '', '', ''],
+    ['Total photocopy', '', s.photocopy.qty, s.photocopy.amount, '', '', '', ''],
+    ['Total waste (sheets)', '', '', '', s.waste, '', '', ''],
+    ['Total cash', '', '', s.cash, '', 'Cash', '', ''],
+    ['Total transfer', '', '', s.transfer, '', 'Transfer', '', ''],
+    ['Grand total', '', '', s.grand, '', '', '', ''],
   ];
   if (expenses.length) {
     const x = summariseExpenses(expenses);
@@ -126,15 +130,15 @@ export async function downloadFullPdf(entries, from, to, expenses = []) {
   const s = summarise(entries);
   autoTable(doc, {
     startY: 40,
-    head: [['Date and time', 'Type', 'Pages / Copies', 'Calculated', 'Final price', 'Waste', 'Payment', 'Logged by', 'Note']],
-    body: fullRows(entries).map((r) => [r[0], r[1], r[2], nairaPdf(r[3]), nairaPdf(r[4]), r[5], r[6], r[7], r[8]]),
+    head: [['Date and time', 'Type', 'Pages / Copies', 'Price', 'Waste', 'Payment', 'Logged by', 'Note']],
+    body: fullRows(entries).map((r) => [r[0], r[1], r[2], nairaPdf(r[3]), r[4], r[5], r[6], r[7]]),
     foot: [
-      ['Printing total', '', s.print.qty, '', nairaPdf(s.print.amount), '', '', '', ''],
-      ['Photocopy total', '', s.photocopy.qty, '', nairaPdf(s.photocopy.amount), '', '', '', ''],
-      ['Waste (sheets)', '', '', '', '', s.waste, '', '', ''],
-      ['Cash total', '', '', '', nairaPdf(s.cash), '', 'Cash', '', ''],
-      ['Transfer total', '', '', '', nairaPdf(s.transfer), '', 'Transfer', '', ''],
-      ['Grand total', '', '', '', nairaPdf(s.grand), '', '', '', ''],
+      ['Printing total', '', s.print.qty, nairaPdf(s.print.amount), '', '', '', ''],
+      ['Photocopy total', '', s.photocopy.qty, nairaPdf(s.photocopy.amount), '', '', '', ''],
+      ['Waste (sheets)', '', '', '', s.waste, '', '', ''],
+      ['Cash total', '', '', nairaPdf(s.cash), '', 'Cash', '', ''],
+      ['Transfer total', '', '', nairaPdf(s.transfer), '', 'Transfer', '', ''],
+      ['Grand total', '', '', nairaPdf(s.grand), '', '', '', ''],
     ],
     showFoot: 'lastPage',
     styles: { fontSize: 8.5, cellPadding: 2.2 },
