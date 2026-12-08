@@ -122,7 +122,7 @@ describe('per-staff summary and export columns', () => {
     expect(head).toContain('Logged by');
     expect(head).toHaveLength(8);
     rows.slice(hi).filter((r) => r.length > 1 || r[0] !== '').forEach((r) => expect(r).toHaveLength(8));
-    expect(rows.slice(hi + 1, hi + 1 + entries.length).map((r) => r[7]).sort()).toEqual(['Ada', 'Ada', 'Bola', 'Not recorded']);
+    expect(rows.slice(hi + 1, hi + 1 + entries.length).map((r) => r[6]).sort()).toEqual(['Ada', 'Ada', 'Bola', 'Not recorded']);
   });
 
   it('summary CSV shows the staff split only when more than one person logged entries', () => {
