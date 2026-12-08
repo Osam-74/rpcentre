@@ -115,10 +115,9 @@ export default function StaffApp() {
         <div>
           {tab === 'entry' && (
             <>
-              <h2 className="h-serif text-xl mb-3">{heading}</h2>
               {mode === 'both'
-                ? <CombinedForm rates={rates} onSaved={bump} />
-                : <EntryForm key={mode} type={mode} rates={rates} onSaved={bump} />}
+                ? <CombinedForm title={heading} rates={rates} onSaved={bump} />
+                : <EntryForm key={mode} title={heading} type={mode} rates={rates} onSaved={bump} />}
             </>
           )}
           {tab === 'records' && <Records key={mode} type={mode === 'both' ? 'all' : mode} rates={rates} refreshKey={refresh} onChanged={bump} />}
@@ -126,6 +125,7 @@ export default function StaffApp() {
           {tab === 'summary' && <Summary refreshKey={refresh} />}
         </div>
       </main>
+      <p className="mt-8 text-center text-[11px] font-semibold text-mute/70">Reprography Center &middot; design v2</p>
     </div>
   );
 }

@@ -4,14 +4,14 @@ export default {
   theme: {
     extend: {
       colors: {
-        navy: { 950: '#0A1240', 900: '#0D1B6E', 800: '#1A2FA8', 700: '#2A4FCF', 600: '#3D6BDF', 100: '#E8ECFF', 50: '#F2F4F9' },
-        gold: { 500: '#E0A800', 600: '#C99700', 100: '#FFF4CC' },
-        ink: '#0A0F1F',
-        mute: '#5A5F7A',
+        navy: { 950: '#070F3A', 900: '#08164F', 800: '#0B1B5E', 700: '#2B3F9E', 600: '#4A5FC1', 100: '#E8ECFF', 50: '#F4F5FA' },
+        gold: { 500: '#F6B73C', 600: '#E5A526', 100: '#FFF0CC' },
+        ink: '#121633',
+        mute: '#5B6280',
       },
       fontFamily: {
-        serif: ['Plus Jakarta Sans', 'Inter', 'system-ui', 'sans-serif'], // headings and amounts share the modern sans
-        sans: ['Plus Jakarta Sans', 'Inter', 'system-ui', 'sans-serif'],
+        serif: ['Inter', 'system-ui', 'sans-serif'], // headings and amounts share the same sans
+        sans: ['Inter', 'system-ui', 'sans-serif'],
       },
     },
   },

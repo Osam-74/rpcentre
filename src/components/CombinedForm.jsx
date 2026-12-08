@@ -52,7 +52,7 @@ function Line({ type, by, value, onValue, waste, onWaste, rates }) {
 
 // A customer who prints AND photocopies: both are typed once, saved together,
 // and then show up in their own Printing / Photocopy records.
-export default function CombinedForm({ rates, onSaved }) {
+export default function CombinedForm({ rates, onSaved, title }) {
   const { token } = useSession();
   const toast = useToast();
   const [by, setBy] = useState('qty');
@@ -90,6 +90,7 @@ export default function CombinedForm({ rates, onSaved }) {
 
   return (
     <form onSubmit={submit} className="card p-5 space-y-5">
+      {title && <h2 className="text-xl font-extrabold tracking-tight text-ink">{title}</h2>}
       <div>
         <span className="label">Rates</span>
         <RateChips type="both" rates={rates} />
