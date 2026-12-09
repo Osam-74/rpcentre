@@ -5,15 +5,16 @@ import InstallApp from './InstallApp.jsx';
 
 export default function Header({ right }) {
   const { lock, staffName, role } = useSession();
+  const isAdmin = role === 'admin';
   return (
     <header className="text-white bg-navy-800 rounded-b-[28px]">
-      <div className="mx-auto max-w-5xl px-4 pt-4 pb-12">
+      <div className={`mx-auto max-w-5xl px-4 pt-4 ${isAdmin ? 'pb-10' : 'pb-12'}`}>
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0 flex items-center gap-3">
             <div className="h-11 w-11 shrink-0 rounded-2xl bg-gold-500 text-navy-950 font-black grid place-items-center" aria-hidden="true">RC</div>
             <div className="min-w-0">
-              <div className="text-xs sm:text-sm text-white/75 truncate">Federal College of Education, Iwo</div>
-              <div className="text-lg sm:text-xl font-extrabold tracking-tight leading-tight">Reprography Center</div>
+              <div className="text-xs sm:text-sm text-white/75 truncate">{isAdmin ? 'Reprography Center' : 'Federal College of Education, Iwo'}</div>
+              <div className="text-lg sm:text-xl font-extrabold tracking-tight leading-tight">{isAdmin ? 'Admin area' : 'Reprography Center'}</div>
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -30,10 +31,12 @@ export default function Header({ right }) {
             </button>
           </div>
         </div>
-        <div className="mt-5 text-xs text-white/70">{fmtDateLong()}</div>
-        <h1 className="text-2xl font-extrabold tracking-tight">
-          {role === 'admin' ? 'Admin area' : staffName ? `Welcome, ${staffName}` : 'Welcome'}
-        </h1>
+        {!isAdmin && (
+          <>
+            <div className="mt-5 text-xs text-white/70">{fmtDateLong()}</div>
+            <h1 className="text-2xl font-extrabold tracking-tight">{staffName ? `Welcome, ${staffName}` : 'Welcome'}</h1>
+          </>
+        )}
       </div>
     </header>
   );

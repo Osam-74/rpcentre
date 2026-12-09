@@ -13,9 +13,9 @@ import { usePinEntry } from '../components/PinGate.jsx';
 function Section({ title, children, hint }) {
   return (
     <section className="card p-5">
-      <h2 className="h-serif text-lg">{title}</h2>
-      {hint && <p className="text-xs text-mute mt-0.5 mb-3">{hint}</p>}
-      <div className={hint ? '' : 'mt-3'}>{children}</div>
+      <h2 className="text-lg font-extrabold tracking-tight text-ink">{title}</h2>
+      {hint && <p className="text-[13px] text-mute mt-1 leading-snug">{hint}</p>}
+      <div className="mt-4">{children}</div>
     </section>
   );
 }
@@ -36,17 +36,20 @@ function ChangeAdminPin() {
   };
   const d = (set) => (e) => set(e.target.value.replace(/\D/g, '').slice(0, 4));
   return (
-    <form onSubmit={save} className="grid grid-cols-2 gap-3 items-end">
-      <div><label className="label">New admin PIN</label><input className="field tracking-[0.5em]" type="password" inputMode="numeric" value={a} onChange={d(setA)} /></div>
-      <div><label className="label">Repeat PIN</label><input className="field tracking-[0.5em]" type="password" inputMode="numeric" value={b} onChange={d(setB)} /></div>
-      <button className="btn-navy col-span-2" disabled={busy || a.length !== 4 || b.length !== 4}>Change admin PIN</button>
+    <form onSubmit={save} className="space-y-4">
+      <div className="grid grid-cols-2 gap-3">
+        <div><label className="label" htmlFor="pin-a">New PIN</label><input id="pin-a" className="field tracking-[0.5em]" type="password" inputMode="numeric" value={a} onChange={d(setA)} /></div>
+        <div><label className="label" htmlFor="pin-b">Repeat PIN</label><input id="pin-b" className="field tracking-[0.5em]" type="password" inputMode="numeric" value={b} onChange={d(setB)} /></div>
+      </div>
+      <button className="btn-navy w-full !py-4" disabled={busy || a.length !== 4 || b.length !== 4}>Change admin PIN</button>
     </form>
   );
 }
 
-
 // 4-digit temporary PIN input (digits only).
 const digits = (set) => (e) => set(e.target.value.replace(/\D/g, '').slice(0, 4));
+
+const panelBtn = 'h-10 rounded-xl border border-navy-800/20 bg-white text-navy-800 text-sm font-semibold active:scale-95 transition';
 
 function StaffRow({ st, onChanged }) {
   const { token } = useSession();
@@ -60,47 +63,48 @@ function StaffRow({ st, onChanged }) {
     setBusy(true);
     try { await fn(); toast(okMsg); close(); onChanged(); } catch (e) { toast(e.message, 'err'); } finally { setBusy(false); }
   };
+  const entries = Number(st.entry_count);
   return (
-    <li className={`py-3 ${st.active ? '' : 'opacity-60'}`}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <li className={`rounded-2xl bg-navy-50 p-4 ${st.active ? '' : 'opacity-70'}`}>
+      <div className="flex items-center gap-3">
+        <div className="h-11 w-11 shrink-0 rounded-full bg-navy-100 text-navy-800 font-bold grid place-items-center" aria-hidden="true">
+          {(st.name || '?').trim().charAt(0).toUpperCase()}
+        </div>
         <div className="min-w-0">
-          <div className="font-bold text-navy-900 truncate">{st.name}{!st.active && <span className="ml-2 text-xs font-bold text-mute">(removed)</span>}</div>
+          <div className="font-bold text-ink truncate">{st.name}{!st.active && <span className="ml-2 text-xs font-bold text-mute">(removed)</span>}</div>
           <div className="text-xs text-mute">
-            {st.active ? (st.pin_changed ? 'PIN set' : 'Has not set their own PIN yet') : 'Cannot log in'} {'\u00B7'} {Number(st.entry_count)} {Number(st.entry_count) === 1 ? 'entry' : 'entries'}
+            {st.active ? (st.pin_changed ? 'PIN set' : 'Has not set their own PIN yet') : 'Cannot log in'} {'\u00B7'} {entries} {entries === 1 ? 'entry' : 'entries'}
           </div>
         </div>
-        {!mode && (
-          <div className="flex flex-wrap gap-1.5">
-            {st.active ? (
-              <>
-                <button className="btn-ghost btn-sm" onClick={() => setMode('rename')}>Rename</button>
-                <button className="btn-ghost btn-sm" onClick={() => setMode('reset')}>Reset PIN</button>
-                <button className="btn-sm btn rounded-lg bg-red-50 text-red-700 border border-red-200" onClick={() => setMode('remove')}>Remove</button>
-              </>
-            ) : (
-              <button className="btn-ghost btn-sm" disabled={busy} onClick={() => run(() => api.admin.setStaffActive(token, st.id, true), `${st.name} restored.`)}>Restore</button>
-            )}
-          </div>
-        )}
       </div>
 
+      {!mode && (st.active ? (
+        <div className="mt-3 grid grid-cols-3 gap-2">
+          <button className={panelBtn} onClick={() => setMode('rename')}>Rename</button>
+          <button className={panelBtn} onClick={() => setMode('reset')}>Reset PIN</button>
+          <button className={`${panelBtn} !text-red-700 !border-red-200`} onClick={() => setMode('remove')}>Remove</button>
+        </div>
+      ) : (
+        <button className={`${panelBtn} mt-3 w-full`} disabled={busy} onClick={() => run(() => api.admin.setStaffActive(token, st.id, true), `${st.name} restored.`)}>Restore</button>
+      ))}
+
       {mode === 'rename' && (
-        <form className="mt-2 flex flex-wrap gap-2 items-center" onSubmit={(e) => { e.preventDefault(); run(() => api.admin.renameStaff(token, st.id, name), 'Name updated.'); }}>
-          <input className="field !w-auto flex-1 min-w-[160px]" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} autoFocus />
+        <form className="mt-3 flex flex-wrap gap-2 items-center" onSubmit={(e) => { e.preventDefault(); run(() => api.admin.renameStaff(token, st.id, name), 'Name updated.'); }}>
+          <input className="field !text-base !py-2.5 !w-auto flex-1 min-w-[160px]" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} autoFocus />
           <button className="btn-navy btn-sm" disabled={busy || !name.trim()}>Save</button>
           <button type="button" className="btn-ghost btn-sm" onClick={close}>Cancel</button>
         </form>
       )}
       {mode === 'reset' && (
-        <form className="mt-2 flex flex-wrap gap-2 items-center" onSubmit={(e) => { e.preventDefault(); run(() => api.admin.resetStaffPin(token, st.id, pin), `PIN reset. ${st.name} must choose a new one at next login.`); }}>
-          <input className="field !w-32 tracking-[0.5em] text-center" type="password" inputMode="numeric" placeholder="Temp PIN" value={pin} onChange={digits(setPin)} autoFocus />
+        <form className="mt-3 flex flex-wrap gap-2 items-center" onSubmit={(e) => { e.preventDefault(); run(() => api.admin.resetStaffPin(token, st.id, pin), `PIN reset. ${st.name} must choose a new one at next login.`); }}>
+          <input className="field !text-base !py-2.5 !w-32 tracking-[0.5em] text-center" type="password" inputMode="numeric" placeholder="Temp PIN" value={pin} onChange={digits(setPin)} autoFocus />
           <button className="btn-navy btn-sm" disabled={busy || pin.length !== 4}>Set temporary PIN</button>
           <button type="button" className="btn-ghost btn-sm" onClick={close}>Cancel</button>
           <p className="basis-full text-xs text-mute">Tell {st.name} this PIN. They will be asked to choose their own when they log in.</p>
         </form>
       )}
       {mode === 'remove' && (
-        <div className="mt-2 flex flex-wrap gap-2 items-center">
+        <div className="mt-3 flex flex-wrap gap-2 items-center">
           <span className="text-sm font-bold">Remove {st.name}? Their PIN stops working. Their past entries keep their name.</span>
           <button className="btn-danger btn-sm" disabled={busy} onClick={() => run(() => api.admin.setStaffActive(token, st.id, false), `${st.name} removed.`)}>Yes, remove</button>
           <button className="btn-ghost btn-sm" onClick={close}>Cancel</button>
@@ -131,18 +135,20 @@ function StaffManager({ onChanged }) {
   };
 
   return (
-    <div className="space-y-4">
-      <form onSubmit={add} className="grid grid-cols-1 sm:grid-cols-[1fr_9rem_auto] gap-3 items-end">
-        <div><label className="label">Staff name</label><input className="field" value={name} maxLength={40} placeholder="e.g. Mrs Adebayo" onChange={(e) => setName(e.target.value)} /></div>
-        <div><label className="label">Temporary PIN</label><input className="field tracking-[0.5em] text-center" type="password" inputMode="numeric" placeholder="4 digits" value={pin} onChange={digits(setPin)} /></div>
-        <button className="btn-navy" disabled={busy || !name.trim() || pin.length !== 4}>Add staff</button>
-      </form>
-      <p className="text-xs text-mute -mt-1">Each person logs in with their own PIN and sees "Welcome, name". The temporary PIN cannot be 0000 or one already in use. Every entry records who logged it.</p>
+    <div className="space-y-5">
+      {/* The people who already have access come first, then the form to add another */}
       {!list ? <p className="text-sm text-mute">Loading...</p> : !list.length ? <p className="text-sm text-mute">No staff yet.</p> : (
-        <ul className="divide-y divide-navy-800/10 border border-navy-800/10 rounded-xl px-3">
+        <ul className="space-y-3">
           {list.map((st) => <StaffRow key={st.id} st={st} onChanged={load} />)}
         </ul>
       )}
+      <form onSubmit={add} className="space-y-3">
+        <label className="label" htmlFor="st-name">Add staff</label>
+        <input id="st-name" className="field !text-base" value={name} maxLength={40} placeholder="e.g. Mrs Adebayo" onChange={(e) => setName(e.target.value)} />
+        <input className={`field !text-base ${pin ? 'tracking-[0.5em]' : ''}`} type="password" inputMode="numeric" placeholder="Temporary 4-digit PIN" aria-label="Temporary 4-digit PIN" value={pin} onChange={digits(setPin)} />
+        <button className="btn-navy w-full !py-4" disabled={busy || !name.trim() || pin.length !== 4}>Add staff</button>
+        <p className="text-xs text-mute">Temporary PIN cannot be 0000 or one already in use.</p>
+      </form>
     </div>
   );
 }
@@ -177,6 +183,10 @@ function describe(a) {
   return '';
 }
 
+const pillOf = (action) => (action === 'delete' || action === 'expense_delete' ? 'bg-red-50 text-red-700'
+  : action === 'edit' ? 'bg-navy-100 text-navy-800' : 'bg-gold-100 text-[#6B4800]');
+const auditTime = (iso) => new Date(iso).toLocaleString('en-NG', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+
 function Audit({ refreshKey }) {
   const { token } = useSession();
   const [rows, setRows] = useState(null);
@@ -184,20 +194,17 @@ function Audit({ refreshKey }) {
   if (!rows) return <p className="text-sm text-mute">Loading...</p>;
   if (!rows.length) return <p className="text-sm text-mute">Nothing has been edited or deleted yet.</p>;
   return (
-    <div className="overflow-x-auto -mx-5">
-      <table className="w-full min-w-[560px]">
-        <thead><tr><th>When</th><th>Action</th><th>Details</th></tr></thead>
-        <tbody>
-          {rows.map((a) => (
-            <tr key={a.id}>
-              <td className="whitespace-nowrap">{fmtDateTime(a.created_at)}</td>
-              <td className="font-bold whitespace-nowrap">{ACTION_LABEL[a.action] || a.action}</td>
-              <td className="text-mute">{describe(a)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <ul>
+      {rows.map((a) => (
+        <li key={a.id} className="flex items-start gap-3 py-3 border-t border-navy-800/10 first:border-t-0">
+          <span className="w-[84px] shrink-0 text-xs text-mute leading-snug">{auditTime(a.created_at)}</span>
+          <div className="min-w-0 flex-1">
+            <span className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] font-bold ${pillOf(a.action)}`}>{ACTION_LABEL[a.action] || a.action}</span>
+            {describe(a) && <p className="mt-1.5 text-[13px] leading-snug break-words">{describe(a)}</p>}
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -215,9 +222,9 @@ function Handovers({ onChanged }) {
   if (!list) return <p className="text-sm text-mute">Loading...</p>;
   if (!list.length) return <p className="text-sm text-mute">No funds have been handed over yet.</p>;
   return (
-    <ul className="divide-y divide-navy-800/10 border border-navy-800/10 rounded-xl px-3">
+    <ul className="space-y-3">
       {list.map((h) => (
-        <li key={h.id} className="py-3 flex flex-wrap items-center justify-between gap-2">
+        <li key={h.id} className="rounded-2xl bg-navy-50 p-4 flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
             <div className="font-bold text-navy-900">{fmtDateShort(String(h.from_date))} to {fmtDateShort(String(h.to_date))}: {naira(h.amount)}</div>
             <div className="text-xs text-mute">By {h.staff_name || 'unknown'} &middot; {fmtDateTime(h.created_at)} &middot; {h.entry_count} entries, {h.expense_count} expenses{h.note ? ` · ${h.note}` : ''}</div>
@@ -263,26 +270,23 @@ function Backups() {
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap gap-2">
-        <button className="btn-navy" onClick={exportAll}>Download full backup (JSON)</button>
-        <button className="btn-ghost" onClick={() => fileRef.current?.click()}>Restore from file</button>
+    <div>
+      <div className="flex gap-2">
+        <button className="btn-navy flex-[1.4] !py-3" onClick={exportAll}>Download backup</button>
+        <button className="btn-ghost flex-1 !py-3" onClick={() => fileRef.current?.click()}>Restore</button>
         <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) restoreFile(f); e.target.value = ''; }} />
       </div>
-      <p className="text-xs text-mute">Restore only adds entries that are missing. It never overwrites or deletes existing records.</p>
-      <div>
-        <div className="label">Automatic daily backups (last 60 days)</div>
-        {!list.length ? <p className="text-sm text-mute">The first one is created the next time staff log in.</p> : (
-          <ul className="divide-y divide-navy-800/10 border border-navy-800/10 rounded-xl max-h-64 overflow-y-auto">
-            {list.map((b) => (
-              <li key={b.id} className="flex items-center justify-between px-3 py-2 text-sm">
-                <span><b>{fmtDateShort(b.backup_day)}</b> <span className="text-mute">({b.entry_count} entries)</span></span>
-                <button className="btn-ghost btn-sm" onClick={() => dlDaily(b)}>Download</button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      <div className="label mt-5">Daily backups &middot; last 60 days</div>
+      {!list.length ? <p className="text-sm text-mute">The first one is created the next time staff log in.</p> : (
+        <ul className="max-h-72 overflow-y-auto">
+          {list.map((b) => (
+            <li key={b.id} className="flex items-center justify-between gap-3 py-2.5 border-t border-navy-800/10">
+              <span className="text-sm"><b>{fmtDateShort(b.backup_day)}</b> <span className="text-mute">&middot; {b.entry_count} entries</span></span>
+              <button className="btn-ghost btn-sm" onClick={() => dlDaily(b)}>Download</button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -300,16 +304,16 @@ export default function AdminApp() {
       <Header right={<Link to="/" className="btn-ghost btn-sm !py-2.5 !text-navy-900">Staff app</Link>} />
       <main className="mx-auto max-w-3xl px-4 -mt-7 space-y-4">
 
-        <Section title="Staff" hint="Add the people who use the app. Each has their own PIN and is welcomed by name.">
+        <Section title="Staff" hint="Each person logs in with their own PIN and is welcomed by name. Every entry records who logged it.">
           <StaffManager onChanged={bumpAudit} />
         </Section>
 
-        <Section title="Admin PIN"><ChangeAdminPin /></Section>
+        <Section title="Admin PIN" hint="Change the PIN that unlocks this area."><ChangeAdminPin /></Section>
         <Section title="Pricing rules" hint="New rates apply to new entries only. Old entries keep the price they were saved with.">
           <RatesForm key={JSON.stringify(rates)} rates={rates} onSaved={setRates} />
         </Section>
         <Section title="Handovers" hint="Funds handed over by staff. Undoing one makes its entries and expenses editable and available again."><Handovers onChanged={bumpAudit} /></Section>
-        <Section title="Export and backup"><Backups /></Section>
+        <Section title="Export and backup" hint="Restore only adds missing entries. It never overwrites or deletes existing records."><Backups /></Section>
         <Section title="Audit trail" hint="Every edit and delete, with what changed and when."><Audit refreshKey={auditKey} /></Section>
       </main>
     </div>

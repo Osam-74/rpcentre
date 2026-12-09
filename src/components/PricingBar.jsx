@@ -25,30 +25,30 @@ export function RatesForm({ rates, onSaved, onCancel }) {
     } catch (err) { toast(err.message, 'err'); } finally { setBusy(false); }
   };
 
-  const F = ({ k, label }) => (
+  const field = (k, label) => (
     <div>
-      <label className="label">{label} (₦)</label>
-      <input className="field" inputMode="numeric" value={v[k]} onChange={set(k)} />
+      <label className="label" htmlFor={`rate-${k}`}>{label} (₦)</label>
+      <input id={`rate-${k}`} className="field" inputMode="numeric" value={v[k]} onChange={set(k)} />
     </div>
   );
 
   return (
     <form onSubmit={save} className="space-y-4">
       <div className="grid grid-cols-2 gap-3">
-        <F k="print_bundle_price" label="Print: 2 pages" />
-        <F k="print_single_price" label="Print: 1 page" />
-        <F k="copy_bundle_price" label="Copy: 3 copies" />
-        <F k="copy_single_price" label="Copy: 1 copy" />
+        {field('print_bundle_price', 'Print · 2 pages')}
+        {field('print_single_price', 'Print · 1 page')}
+        {field('copy_bundle_price', 'Copy · 3 copies')}
+        {field('copy_single_price', 'Copy · 1 copy')}
       </div>
       <div>
-        <label className="label">Admin PIN</label>
-        <input className="field tracking-[0.5em]" type="password" inputMode="numeric" maxLength={4} value={adminPin}
+        <label className="label" htmlFor="rate-pin">Confirm with admin PIN</label>
+        <input id="rate-pin" className="field tracking-[0.5em]" type="password" inputMode="numeric" maxLength={4} value={adminPin}
           onChange={(e) => setAdminPin(e.target.value.replace(/\D/g, ''))} placeholder={'\u2022\u2022\u2022\u2022'} autoComplete="off" />
       </div>
       <p className="text-xs text-mute">New rates apply only to new entries. Old entries keep the price they were saved with.</p>
       <div className="flex gap-3">
         {onCancel && <button type="button" onClick={onCancel} className="btn-ghost flex-1">Cancel</button>}
-        <button className="btn-gold flex-1" disabled={busy || adminPin.length !== 4}>{busy ? 'Saving...' : 'Save rates'}</button>
+        <button className="btn-gold flex-1 !py-4" disabled={busy || adminPin.length !== 4}>{busy ? 'Saving...' : 'Save rates'}</button>
       </div>
     </form>
   );
