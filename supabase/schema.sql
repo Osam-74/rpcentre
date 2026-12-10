@@ -924,6 +924,32 @@ begin
   return jsonb_build_object('ok', true);
 end $$;
 
+-- An entry saved as "job done" by mistake goes back to pending: the entry is removed from the records and
+-- balance, and a pending job is created with the same amount, payment mode and original received date.
+create or replace function public.entry_to_pending(p_token text, p_id uuid, p_name text)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare old_ entries%rowtype; row_ pending_jobs%rowtype; v_sname text;
+begin
+  perform _require_session(p_token, 'staff');
+  select staff_name into v_sname from sessions where token = p_token;
+  if char_length(trim(coalesce(p_name, ''))) < 1 or char_length(trim(p_name)) > 60 then raise exception 'BAD_CUSTOMER'; end if;
+  select * into old_ from entries where id = p_id for update;
+  if not found then raise exception 'NOT_FOUND'; end if;
+  if old_.handover_id is not null then raise exception 'HANDED_OVER_LOCKED'; end if;
+  if old_.final_price <= 0 then raise exception 'BAD_AMOUNT'; end if;
+  insert into pending_jobs (customer_name, print_qty, print_price, copy_qty, copy_price, payment_mode, note, received_at, received_by)
+  values (trim(p_name),
+          case when old_.type = 'print' then old_.quantity else 0 end, case when old_.type = 'print' then old_.final_price else 0 end,
+          case when old_.type = 'photocopy' then old_.quantity else 0 end, case when old_.type = 'photocopy' then old_.final_price else 0 end,
+          old_.payment_mode, nullif(trim(coalesce(old_.note, '')), ''), old_.created_at, coalesce(old_.staff_name, v_sname))
+  returning * into row_;
+  insert into audit_log (entry_id, action, before, after) values (p_id, 'to_pending', to_jsonb(old_), to_jsonb(row_));
+  delete from entries where id = p_id;
+  return to_jsonb(row_);
+end $$;
+
 -- ----------------------------------------------------------------- grants --
 revoke all on function
   public._require_session(text, text) from public, anon, authenticated;
@@ -963,6 +989,7 @@ grant execute on function
   public.list_pending(text, text),
   public.pending_summary(text),
   public.complete_pending(text, uuid, int, int),
-  public.cancel_pending(text, uuid, text)
+  public.cancel_pending(text, uuid, text),
+  public.entry_to_pending(text, uuid, text)
 to anon, authenticated;
 revoke all on function public._handover_totals(date, date) from public, anon, authenticated;

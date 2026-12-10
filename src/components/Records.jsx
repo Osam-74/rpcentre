@@ -30,6 +30,8 @@ function EditModal({ entry, rates, onClose, onSaved }) {
   const [pay, setPay] = useState(payOf(entry));
   const [busy, setBusy] = useState(false);
   const [touchedPrice, setTouchedPrice] = useState(false);
+  const [moving, setMoving] = useState(false);   // 'Job not done yet' panel
+  const [who, setWho] = useState('');
 
   const q = Math.floor(Number(qty)) || 0;
   // When the quantity changes and the price hasn't been touched by hand, follow the rates.
@@ -50,6 +52,15 @@ function EditModal({ entry, rates, onClose, onSaved }) {
         payment_mode: pay,
       });
       toast('Entry updated.');
+      onSaved();
+    } catch (err) { toast(err.message, 'err'); } finally { setBusy(false); }
+  };
+
+  const toPending = async () => {
+    setBusy(true);
+    try {
+      await api.entryToPending(token, entry.id, who);
+      toast(`Moved to Pending for ${who.trim()}. ${naira(entry.final_price)} is no longer in the balance until the job is done.`);
       onSaved();
     } catch (err) { toast(err.message, 'err'); } finally { setBusy(false); }
   };
@@ -82,6 +93,29 @@ function EditModal({ entry, rates, onClose, onSaved }) {
         <div className="flex gap-3">
           <button className="btn-ghost flex-1" onClick={onClose}>Cancel</button>
           <button className="btn-gold flex-1" onClick={save} disabled={busy}>{busy ? 'Saving...' : 'Save changes'}</button>
+        </div>
+
+        <div className="rounded-2xl border border-gold-600/50 bg-gold-100/60 p-4">
+          {!moving ? (
+            <>
+              <p className="text-sm font-bold text-ink">Job not done yet?</p>
+              <p className="text-xs text-mute mt-0.5">If this was saved as done by mistake, move it back to Pending. It leaves the records and the balance until the job is done.</p>
+              <button className="btn-ghost btn-sm mt-3" onClick={() => setMoving(true)}>Move to Pending</button>
+            </>
+          ) : (
+            <div className="space-y-3">
+              <p className="text-sm font-bold text-ink">Move {naira(entry.final_price)} back to Pending?</p>
+              <div>
+                <label className="label" htmlFor="mv-name">Customer or representative name</label>
+                <input id="mv-name" className="field !text-base !py-2.5" value={who} maxLength={60} onChange={(e) => setWho(e.target.value)} placeholder="e.g. Chidi (Law 200)" autoFocus />
+              </div>
+              <p className="text-xs text-mute">It is moved exactly as it was saved. Save any changes above first. Waste is entered again when you mark the job done.</p>
+              <div className="flex gap-2">
+                <button className="btn-navy flex-1" onClick={toPending} disabled={busy || !who.trim()}>{busy ? 'Moving...' : 'Move to Pending'}</button>
+                <button className="btn-ghost" onClick={() => setMoving(false)}>Back</button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </Modal>

@@ -157,7 +157,7 @@ function StaffManager({ onChanged }) {
 const ACTION_LABEL = {
   edit: 'Edited entry', delete: 'Deleted entry', pin_reset: 'Staff PIN reset', staff_add: 'Staff added', staff_rename: 'Staff renamed', staff_remove: 'Staff removed', staff_restore: 'Staff restored', admin_pin_change: 'Admin PIN changed',
   rates_change: 'Rates changed', restore: 'Backup restored',
-  pending_cancel: 'Pending job cancelled', handover: 'Funds handed over', handover_undo: 'Handover undone', expense_delete: 'Deleted expense',
+  pending_cancel: 'Pending job cancelled', to_pending: 'Moved back to pending', handover: 'Funds handed over', handover_undo: 'Handover undone', expense_delete: 'Deleted expense',
 };
 
 function describe(a) {
@@ -175,6 +175,7 @@ function describe(a) {
   if (a.action === 'delete') return `${kind}: ${b.quantity} x, ${naira(b.final_price)}, ${b.payment_mode || 'cash'} (saved ${fmtDateTime(b.created_at)})`;
   if (a.action === 'rates_change') return `Print ${naira(b.print_bundle_price)}/${naira(b.print_single_price)}, Copy ${naira(b.copy_bundle_price)}/${naira(b.copy_single_price)} to Print ${naira(n.print_bundle_price)}/${naira(n.print_single_price)}, Copy ${naira(n.copy_bundle_price)}/${naira(n.copy_single_price)}`;
   if (a.action === 'restore') return `${n.entries_added} entries added${n.expenses_added ? `, ${n.expenses_added} expenses added` : ''}`;
+  if (a.action === 'to_pending') return `${n.customer_name}: ${naira(Number(n.print_price) + Number(n.copy_price))} moved out of the records back to pending`;
   if (a.action === 'pending_cancel') return `${b.customer_name}: ${naira(Number(b.print_price) + Number(b.copy_price))} returned. ${n.reason || 'No reason'}${n.by ? ` (cancelled by ${n.by})` : ''}`;
   if (a.action === 'handover') return `${fmtDateShort(String(n.from_date))} to ${fmtDateShort(String(n.to_date))}: ${naira(n.amount)} (${n.staff_name || 'unknown'})`;
   if (a.action === 'handover_undo') return `${fmtDateShort(String(b.from_date))} to ${fmtDateShort(String(b.to_date))}: ${naira(b.amount)} counts as available again`;

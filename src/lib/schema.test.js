@@ -570,3 +570,55 @@ describe('pending jobs (paid in advance)', () => {
     await db.exec('reset role');
   });
 });
+
+describe('moving a mistaken entry back to pending', () => {
+  let tok, adm;
+  beforeAll(async () => {
+    tok = (await call('login', ['staff', '4821'])).token;
+    adm = (await call('login', ['admin', '7310'])).token;
+  });
+
+  it('removes the entry from the records and balance and holds the same money as a pending job', async () => {
+    const e = await call('add_entry', [tok, 'print', 5, null, 0, 'Thesis', 'transfer']);   // 5 pages = 350 at default rates
+    const price = Number(e.final_price);
+    const b0 = await call('balance_summary', [tok]);
+    const held0 = await call('pending_summary', [tok]);
+    await expect(call('entry_to_pending', [tok, e.id, '  '])).rejects.toThrow(/BAD_CUSTOMER/);
+    const job = await call('entry_to_pending', [tok, e.id, ' Emeka ']);
+    expect(job.customer_name).toBe('Emeka');
+    expect(job.status).toBe('pending');
+    expect(job.print_qty).toBe(5);
+    expect(Number(job.print_price)).toBe(price);
+    expect(job.payment_mode).toBe('transfer');
+    expect(job.note).toBe('Thesis');
+    expect(new Date(job.received_at).getTime()).toBe(new Date(e.created_at).getTime());   // keeps the day it was paid
+    expect(await one('select id from entries where id = $1', [e.id])).toBeFalsy();
+    const b1 = await call('balance_summary', [tok]);
+    expect(Number(b0.collected_transfer) - Number(b1.collected_transfer)).toBe(price);    // out of the balance
+    const held1 = await call('pending_summary', [tok]);
+    expect(Number(held1.held_transfer) - Number(held0.held_transfer)).toBe(price);        // into the held money
+    const audit = await q('select * from public.admin_audit($1, 200)', [adm]);
+    const a = audit.find((x) => x.action === 'to_pending');
+    expect(a.before.id).toBe(e.id);
+    expect(a.after.customer_name).toBe('Emeka');
+    await expect(call('entry_to_pending', [tok, e.id, 'Emeka'])).rejects.toThrow(/NOT_FOUND/);
+
+    // and it can be marked done again later, giving a normal entry
+    const r = await call('complete_pending', [tok, job.id, 0, 0]);
+    expect(Number(r.entries[0].final_price)).toBe(price);
+    const b2 = await call('balance_summary', [tok]);
+    expect(Number(b2.collected_transfer)).toBe(Number(b0.collected_transfer));
+  });
+
+  it('a photocopy entry works too, and handed-over entries are locked', async () => {
+    const e = await call('add_entry', [tok, 'photocopy', 3, null, 1, null, 'cash']);
+    const job = await call('entry_to_pending', [tok, e.id, 'Ngozi']);
+    expect(job.copy_qty).toBe(3);
+    expect(Number(job.copy_price)).toBe(Number(e.final_price));
+    expect(job.print_qty).toBe(0);
+    const e2 = await call('add_entry', [tok, 'print', 1, null, 0, null, 'cash']);
+    const d = (await one(`select (now() at time zone 'Africa/Lagos')::date::text as d`)).d;
+    await call('create_handover', [tok, '2020-01-01', d, null]);
+    await expect(call('entry_to_pending', [tok, e2.id, 'Late'])).rejects.toThrow(/HANDED_OVER_LOCKED/);
+  });
+});
