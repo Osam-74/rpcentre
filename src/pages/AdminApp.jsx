@@ -9,6 +9,7 @@ import { useToast } from '../components/Toast.jsx';
 import Header from '../components/Header.jsx';
 import { RatesForm } from '../components/PricingBar.jsx';
 import { usePinEntry } from '../components/PinGate.jsx';
+import { jobAmount, jobText } from '../components/PendingJobs.jsx';
 
 function Section({ title, children, hint }) {
   return (
@@ -156,7 +157,7 @@ function StaffManager({ onChanged }) {
 const ACTION_LABEL = {
   edit: 'Edited entry', delete: 'Deleted entry', pin_reset: 'Staff PIN reset', staff_add: 'Staff added', staff_rename: 'Staff renamed', staff_remove: 'Staff removed', staff_restore: 'Staff restored', admin_pin_change: 'Admin PIN changed',
   rates_change: 'Rates changed', restore: 'Backup restored',
-  handover: 'Funds handed over', handover_undo: 'Handover undone', expense_delete: 'Deleted expense',
+  pending_cancel: 'Pending job cancelled', handover: 'Funds handed over', handover_undo: 'Handover undone', expense_delete: 'Deleted expense',
 };
 
 function describe(a) {
@@ -174,6 +175,7 @@ function describe(a) {
   if (a.action === 'delete') return `${kind}: ${b.quantity} x, ${naira(b.final_price)}, ${b.payment_mode || 'cash'} (saved ${fmtDateTime(b.created_at)})`;
   if (a.action === 'rates_change') return `Print ${naira(b.print_bundle_price)}/${naira(b.print_single_price)}, Copy ${naira(b.copy_bundle_price)}/${naira(b.copy_single_price)} to Print ${naira(n.print_bundle_price)}/${naira(n.print_single_price)}, Copy ${naira(n.copy_bundle_price)}/${naira(n.copy_single_price)}`;
   if (a.action === 'restore') return `${n.entries_added} entries added${n.expenses_added ? `, ${n.expenses_added} expenses added` : ''}`;
+  if (a.action === 'pending_cancel') return `${b.customer_name}: ${naira(Number(b.print_price) + Number(b.copy_price))} returned (${n.reason || 'no reason'})`;
   if (a.action === 'handover') return `${fmtDateShort(String(n.from_date))} to ${fmtDateShort(String(n.to_date))}: ${naira(n.amount)} (${n.staff_name || 'unknown'})`;
   if (a.action === 'handover_undo') return `${fmtDateShort(String(b.from_date))} to ${fmtDateShort(String(b.to_date))}: ${naira(b.amount)} counts as available again`;
   if (a.action === 'expense_delete') return `${naira(b.amount)}, ${b.description}, ${fmtDateShort(String(b.expense_date))}`;
@@ -183,7 +185,7 @@ function describe(a) {
   return '';
 }
 
-const pillOf = (action) => (action === 'delete' || action === 'expense_delete' ? 'bg-red-50 text-red-700'
+const pillOf = (action) => (action === 'delete' || action === 'expense_delete' || action === 'pending_cancel' ? 'bg-red-50 text-red-700'
   : action === 'edit' ? 'bg-navy-100 text-navy-800' : 'bg-gold-100 text-[#6B4800]');
 const auditTime = (iso) => new Date(iso).toLocaleString('en-NG', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 
@@ -241,6 +243,47 @@ function Handovers({ onChanged }) {
   );
 }
 
+function PendingAdmin({ onChanged }) {
+  const { token } = useSession();
+  const toast = useToast();
+  const [list, setList] = useState(null);
+  const [openId, setOpenId] = useState(null);
+  const [reason, setReason] = useState('');
+  const load = useCallback(() => api.listPending(token, 'pending').then(setList).catch(() => setList([])), [token]);
+  useEffect(() => { load(); }, [load]);
+  const cancel = async (j) => {
+    try { await api.admin.cancelPending(token, j.id, reason); toast(`${j.customer_name}'s pending job was cancelled. Return ${naira(jobAmount(j))} to them.`); setOpenId(null); setReason(''); load(); onChanged?.(); }
+    catch (e) { toast(e.message, 'err'); }
+  };
+  if (!list) return <p className="text-sm text-mute">Loading...</p>;
+  if (!list.length) return <p className="text-sm text-mute">No jobs are waiting.</p>;
+  return (
+    <ul className="space-y-3">
+      {list.map((j) => (
+        <li key={j.id} className="rounded-2xl bg-navy-50 p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <div className="font-bold text-ink break-words">{j.customer_name}</div>
+              <div className="text-xs text-mute">{jobText(j)} &middot; paid {fmtDateTime(j.received_at)}{j.received_by ? ` · by ${j.received_by}` : ''}</div>
+            </div>
+            <b className="text-navy-900 shrink-0">{naira(jobAmount(j))}</b>
+          </div>
+          {openId === j.id ? (
+            <div className="mt-3 space-y-2">
+              <label className="label" htmlFor={`rs-${j.id}`}>Reason for cancelling</label>
+              <input id={`rs-${j.id}`} className="field !text-base !py-2.5" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Customer asked for a refund" autoFocus />
+              <div className="flex gap-2">
+                <button className="btn-danger btn-sm" disabled={reason.trim().length < 3} onClick={() => cancel(j)}>Cancel job and return money</button>
+                <button className="btn-ghost btn-sm" onClick={() => { setOpenId(null); setReason(''); }}>Keep</button>
+              </div>
+            </div>
+          ) : <button className={`${panelBtn} mt-3 w-full !text-red-700 !border-red-200`} onClick={() => { setOpenId(j.id); setReason(''); }}>Cancel this job</button>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function Backups() {
   const { token } = useSession();
   const toast = useToast();
@@ -261,7 +304,7 @@ function Backups() {
       const data = JSON.parse(await file.text());
       if (!Array.isArray(data.entries)) throw new Error('This is not a valid backup file.');
       const r = await api.admin.restore(token, data);
-      toast(`Restore done. ${r.entries_added} missing entries${r.expenses_added ? ` and ${r.expenses_added} expenses` : ''} added.`);
+      toast(`Restore done. ${r.entries_added} missing entries${r.expenses_added ? `, ${r.expenses_added} expenses` : ''}${r.pending_added ? `, ${r.pending_added} pending jobs` : ''} added.`);
     } catch (e) { toast(e.message || 'Could not restore.', 'err'); }
   };
   const dlDaily = async (b) => {
@@ -313,6 +356,7 @@ export default function AdminApp() {
           <RatesForm key={JSON.stringify(rates)} rates={rates} onSaved={setRates} />
         </Section>
         <Section title="Handovers" hint="Funds handed over by staff. Undoing one makes its entries and expenses editable and available again."><Handovers onChanged={bumpAudit} /></Section>
+        <Section title="Pending jobs" hint="Money paid in advance for jobs not done yet. Only you can cancel one, when the customer takes the money back."><PendingAdmin onChanged={bumpAudit} /></Section>
         <Section title="Export and backup" hint="Restore only adds missing entries. It never overwrites or deletes existing records."><Backups /></Section>
         <Section title="Audit trail" hint="Every edit and delete, with what changed and when."><Audit refreshKey={auditKey} /></Section>
       </main>

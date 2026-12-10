@@ -9,11 +9,12 @@ import EntryForm from '../components/EntryForm.jsx';
 import CombinedForm from '../components/CombinedForm.jsx';
 import BalanceCard from '../components/BalanceCard.jsx';
 import Expenses from '../components/Expenses.jsx';
+import PendingJobs from '../components/PendingJobs.jsx';
 import Records from '../components/Records.jsx';
 import Summary from '../components/Summary.jsx';
 
 const MODES = [['print', 'Printing'], ['photocopy', 'Photocopy'], ['both', 'Both']];
-const TABS = [['entry', 'Entry'], ['records', 'Records'], ['expenses', 'Expenses'], ['summary', 'Summary']];
+const TABS = [['entry', 'Entry'], ['records', 'Records'], ['pending', 'Pending'], ['expenses', 'Expenses'], ['summary', 'Summary']];
 
 function ModeSwitch({ value, onChange }) {
   return (
@@ -28,13 +29,14 @@ function ModeSwitch({ value, onChange }) {
   );
 }
 
-function TabBar({ value, onChange }) {
+function TabBar({ value, onChange, badges = {} }) {
   return (
     <div className="flex gap-5 sm:gap-8 border-b border-navy-800/10 overflow-x-auto" role="tablist" aria-label="Section">
       {TABS.map(([k, label]) => (
         <button key={k} role="tab" aria-selected={value === k} onClick={() => onChange(k)}
           className={`py-3 text-[15px] font-bold whitespace-nowrap border-b-[3px] -mb-px transition ${value === k ? 'border-navy-800 text-navy-800' : 'border-transparent text-mute hover:text-navy-800'}`}>
           {label}
+          {badges[k] > 0 && <span className="ml-1.5 inline-grid place-items-center min-w-[20px] h-5 rounded-full bg-gold-500 text-ink text-[11px] font-extrabold px-1.5">{badges[k]}</span>}
         </button>
       ))}
     </div>
@@ -57,12 +59,13 @@ export default function StaffApp() {
   const [tab, setTab] = useState('entry');       // entry | records | expenses | summary
   const [refresh, setRefresh] = useState(0);
   const [today, setToday] = useState(null);
+  const [pendingCount, setPendingCount] = useState(0);
 
   // Printing / Photocopy / Both only matter for Entry and Records. If the person is on a tab
   // that is not about one service (Expenses, Summary), switching service goes back to Entry.
   const changeMode = (m) => {
     setMode(m);
-    if (tab === 'expenses' || tab === 'summary') setTab('entry');
+    if (tab !== 'entry' && tab !== 'records') setTab('entry');
   };
 
   const bump = useCallback(() => setRefresh((n) => n + 1), []);
@@ -83,6 +86,8 @@ export default function StaffApp() {
       api.listExpenses(token, d, d).catch(() => []),
     ]).then(([rows, exp]) => setToday({ ...summarise(rows || []), spent: summariseExpenses(exp || []).total })).catch(() => {});
   }, [token, refresh]);
+
+  useEffect(() => { api.pendingSummary(token).then((r) => setPendingCount(Number(r.count) || 0)).catch(() => setPendingCount(0)); }, [token, refresh]);
 
   const heading = mode === 'print' ? 'New printing entry' : mode === 'photocopy' ? 'New photocopy entry' : 'Printing and photocopy together';
 
@@ -110,7 +115,7 @@ export default function StaffApp() {
         )}
 
         <ModeSwitch value={mode} onChange={changeMode} />
-        <TabBar value={tab} onChange={setTab} />
+        <TabBar value={tab} onChange={setTab} badges={{ pending: pendingCount }} />
 
         <div>
           {tab === 'entry' && (
@@ -121,6 +126,7 @@ export default function StaffApp() {
             </>
           )}
           {tab === 'records' && <Records key={mode} type={mode === 'both' ? 'all' : mode} rates={rates} refreshKey={refresh} onChanged={bump} />}
+          {tab === 'pending' && <PendingJobs refreshKey={refresh} onChanged={bump} />}
           {tab === 'expenses' && <Expenses refreshKey={refresh} onChanged={bump} />}
           {tab === 'summary' && <Summary refreshKey={refresh} />}
         </div>

@@ -96,8 +96,12 @@ function HandoverModal({ since, onClose, onDone }) {
 export default function BalanceCard({ refreshKey, onChanged }) {
   const { token } = useSession();
   const [bal, setBal] = useState(null);
+  const [held, setHeld] = useState(null);
   const [open, setOpen] = useState(false);
-  useEffect(() => { api.balance(token).then(setBal).catch(() => setBal(null)); }, [token, refreshKey]);
+  useEffect(() => {
+    api.balance(token).then(setBal).catch(() => setBal(null));
+    api.pendingSummary(token).then(setHeld).catch(() => setHeld(null));
+  }, [token, refreshKey]);
   if (!bal) return null; // also hides itself if the database has not been updated yet
   const b = balanceOf(bal);
   return (
@@ -114,6 +118,11 @@ export default function BalanceCard({ refreshKey, onChanged }) {
         <div className="mt-3 text-xs text-white/80 leading-relaxed">
           Collected {naira(b.collected)} &minus; Expenses {naira(b.expenses)}
           <span className="block">Cash {naira(b.cash)} &middot; Transfer {naira(b.transfer)}</span>
+          {held && Number(held.count) > 0 && (
+            <span className="block mt-1 font-semibold text-gold-500">
+              Held for {Number(held.count)} pending job{Number(held.count) === 1 ? '' : 's'}: {naira(Number(held.held_cash) + Number(held.held_transfer))} (not included above)
+            </span>
+          )}
           <span className="block text-white/60">{bal.since ? `Not handed over since ${fmtDateShort(String(bal.since))}` : 'Everything has been handed over.'}</span>
         </div>
       </section>

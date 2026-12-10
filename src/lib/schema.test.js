@@ -458,3 +458,100 @@ describe('expenses, handover and combined entries', () => {
     await db.exec('reset role');
   });
 });
+
+describe('pending jobs (paid in advance)', () => {
+  let tok, adm;
+  beforeAll(async () => {
+    tok = (await call('login', ['staff', '4821'])).token;
+    adm = (await call('login', ['admin', '7310'])).token;
+  });
+  const entryCount = async () => Number((await one('select count(*) as n from entries')).n);
+  let job;
+
+  it('saves a job as pending without touching entries or the balance', async () => {
+    const n0 = await entryCount();
+    const b0 = await call('balance_summary', [tok]);
+    job = await call('add_pending', [tok, '  Chidi  ', 20, 1000, 10, 300, 'transfer', 'Project']);
+    expect(job.customer_name).toBe('Chidi');
+    expect(job.status).toBe('pending');
+    expect(job.received_by).toBe('Staff');
+    expect(await entryCount()).toBe(n0);
+    const b1 = await call('balance_summary', [tok]);
+    expect(b1.collected_transfer).toEqual(b0.collected_transfer);   // held money is NOT in the balance
+    const s = await call('pending_summary', [tok]);
+    expect(Number(s.count)).toBe(1);
+    expect(Number(s.held_transfer)).toBe(1300);
+    expect(Number(s.held_cash)).toBe(0);
+  });
+
+  it('rejects bad input', async () => {
+    await expect(call('add_pending', [tok, ' ', 1, 100, 0, 0, 'cash', null])).rejects.toThrow(/BAD_CUSTOMER/);
+    await expect(call('add_pending', [tok, 'A', 0, 0, 0, 0, 'cash', null])).rejects.toThrow(/BAD_ITEMS/);
+    await expect(call('add_pending', [tok, 'A', 2, 0, 0, 0, 'cash', null])).rejects.toThrow(/BAD_AMOUNT/);
+    await expect(call('add_pending', [tok, 'A', 2, 150, 0, 0, 'cheque', null])).rejects.toThrow(/BAD_PAYMENT/);
+    await expect(call('add_pending', ['nope', 'A', 2, 150, 0, 0, 'cash', null])).rejects.toThrow(/SESSION_EXPIRED/);
+  });
+
+  it('lists pending jobs oldest first', async () => {
+    await call('add_pending', [tok, 'Ada', 4, 200, 0, 0, 'cash', null]);
+    const rows = await q('select * from public.list_pending($1, $2)', [tok, 'pending']);
+    expect(rows.map((r) => r.customer_name)).toEqual(['Chidi', 'Ada']);
+  });
+
+  it('marking done creates normal entries with the paid amounts and clears the held money', async () => {
+    const b0 = await call('balance_summary', [tok]);
+    const r = await call('complete_pending', [tok, job.id, 2, 1]);
+    expect(r.entries).toHaveLength(2);
+    expect(r.entries[0].type).toBe('print');
+    expect(Number(r.entries[0].final_price)).toBe(1000);
+    expect(r.entries[0].waste_sheets).toBe(2);
+    expect(r.entries[1].type).toBe('photocopy');
+    expect(Number(r.entries[1].final_price)).toBe(300);
+    expect(r.entries[0].payment_mode).toBe('transfer');
+    expect(r.entries[0].note).toContain('Chidi');
+    const b1 = await call('balance_summary', [tok]);
+    expect(Number(b1.collected_transfer) - Number(b0.collected_transfer)).toBe(1300);   // now reflected
+    const s = await call('pending_summary', [tok]);
+    expect(Number(s.count)).toBe(1);
+    expect(Number(s.held_transfer)).toBe(0);
+    const done = await q('select * from public.list_pending($1, $2)', [tok, 'done']);
+    expect(done[0].status).toBe('done');
+    expect(done[0].completed_by).toBe('Staff');
+    expect(done[0].entry_ids).toHaveLength(2);
+    await expect(call('complete_pending', [tok, job.id, 0, 0])).rejects.toThrow(/NOT_PENDING/);
+  });
+
+  it('only the admin can cancel, with a reason, and it is audited', async () => {
+    const ada = (await q('select * from public.list_pending($1, $2)', [tok, 'pending']))[0];
+    const n0 = await entryCount();
+    await expect(call('admin_cancel_pending', [tok, ada.id, 'refund'])).rejects.toThrow(/ADMIN_ONLY/);
+    await expect(call('admin_cancel_pending', [adm, ada.id, ' '])).rejects.toThrow(/BAD_REASON/);
+    await call('admin_cancel_pending', [adm, ada.id, 'Customer took money back']);
+    expect(await entryCount()).toBe(n0);                                   // cancelling never creates entries
+    expect(Number((await call('pending_summary', [tok])).count)).toBe(0);
+    await expect(call('complete_pending', [tok, ada.id, 0, 0])).rejects.toThrow(/NOT_PENDING/);
+    const audit = await q('select * from public.admin_audit($1, 200)', [adm]);
+    const row = audit.find((a) => a.action === 'pending_cancel');
+    expect(row.before.customer_name).toBe('Ada');
+    expect(row.after.reason).toBe('Customer took money back');
+  });
+
+  it('backups keep pending jobs and restore brings them back', async () => {
+    const held = await call('add_pending', [tok, 'Zainab', 3, 200, 0, 0, 'cash', null]);
+    const dump = await call('admin_export_all', [adm]);
+    expect(dump.pending_jobs.some((j) => j.id === held.id)).toBe(true);
+    await db.exec('delete from pending_jobs');
+    const r = await call('admin_restore', [adm, dump]);
+    expect(r.pending_added).toBe(dump.pending_jobs.length);
+    const back = await one('select * from pending_jobs where id = $1', [held.id]);
+    expect(back.status).toBe('pending');
+    const doneBack = await one(`select entry_ids from pending_jobs where customer_name = 'Chidi'`);
+    expect(doneBack.entry_ids).toHaveLength(2);
+  });
+
+  it('the table is closed to the anon role', async () => {
+    await db.exec('set role anon');
+    await expect(db.query('select * from pending_jobs')).rejects.toThrow();
+    await db.exec('reset role');
+  });
+});

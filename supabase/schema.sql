@@ -150,6 +150,33 @@ create index if not exists expenses_date_idx on public.expenses (expense_date);
 alter table public.entries add column if not exists handover_id uuid references public.handovers (id) on delete set null;
 create index if not exists entries_open_idx on public.entries (created_at) where handover_id is null;
 
+-- Pending jobs: paid in advance, job not done yet. The money is held here, OUTSIDE the entries
+-- table, so it never counts in balances, summaries or reports until the job is marked done.
+create table if not exists public.pending_jobs (
+  id             uuid primary key default gen_random_uuid(),
+  customer_name  text not null check (char_length(trim(customer_name)) between 1 and 60),
+  print_qty      int not null default 0 check (print_qty >= 0),
+  print_price    numeric not null default 0 check (print_price >= 0),
+  copy_qty       int not null default 0 check (copy_qty >= 0),
+  copy_price     numeric not null default 0 check (copy_price >= 0),
+  payment_mode   text not null default 'cash' check (payment_mode in ('cash', 'transfer')),
+  note           text,
+  status         text not null default 'pending' check (status in ('pending', 'done', 'cancelled')),
+  received_at    timestamptz not null default now(),
+  received_by    text,
+  completed_at   timestamptz,
+  completed_by   text,
+  cancelled_at   timestamptz,
+  cancelled_by   text,
+  cancel_reason  text,
+  entry_ids      uuid[] not null default '{}',
+  check (print_qty + copy_qty > 0),
+  check ((print_qty > 0) = (print_price > 0) and (copy_qty > 0) = (copy_price > 0))
+);
+create index if not exists pending_status_idx on public.pending_jobs (status, received_at);
+alter table public.pending_jobs enable row level security;
+revoke all on public.pending_jobs from anon, authenticated;
+
 alter table public.handovers enable row level security;
 alter table public.expenses  enable row level security;
 revoke all on public.handovers, public.expenses from anon, authenticated;
@@ -540,6 +567,7 @@ begin
     'entries', coalesce((select jsonb_agg(to_jsonb(e) order by e.created_at) from entries e), '[]'::jsonb),
     'expenses', coalesce((select jsonb_agg(to_jsonb(x) order by x.created_at) from expenses x), '[]'::jsonb),
     'handovers', coalesce((select jsonb_agg(to_jsonb(h) order by h.created_at) from handovers h), '[]'::jsonb),
+    'pending_jobs', coalesce((select jsonb_agg(to_jsonb(j) order by j.received_at) from pending_jobs j), '[]'::jsonb),
     'audit_log', coalesce((select jsonb_agg(to_jsonb(a) order by a.created_at) from audit_log a), '[]'::jsonb));
 end $$;
 
@@ -548,7 +576,7 @@ create or replace function public.admin_restore(p_token text, p_data jsonb)
 returns jsonb
 language plpgsql security definer set search_path = public
 as $$
-declare n int := 0; nx int := 0; e jsonb; h jsonb; x jsonb;
+declare n int := 0; nx int := 0; npj int := 0; e jsonb; h jsonb; x jsonb; j jsonb;
 begin
   perform _require_session(p_token, 'admin');
   -- Handovers first, so restored entries and expenses can point at them.
@@ -580,8 +608,19 @@ begin
     on conflict (id) do nothing;
     if found then nx := nx + 1; end if;
   end loop;
-  insert into audit_log (action, after) values ('restore', jsonb_build_object('entries_added', n, 'expenses_added', nx));
-  return jsonb_build_object('ok', true, 'entries_added', n, 'expenses_added', nx);
+  for j in select * from jsonb_array_elements(coalesce(p_data -> 'pending_jobs', '[]'::jsonb)) loop
+    insert into pending_jobs (id, customer_name, print_qty, print_price, copy_qty, copy_price, payment_mode, note, status, received_at, received_by,
+                              completed_at, completed_by, cancelled_at, cancelled_by, cancel_reason, entry_ids)
+    values ((j ->> 'id')::uuid, j ->> 'customer_name', coalesce((j ->> 'print_qty')::int, 0), coalesce((j ->> 'print_price')::numeric, 0),
+            coalesce((j ->> 'copy_qty')::int, 0), coalesce((j ->> 'copy_price')::numeric, 0), coalesce(nullif(j ->> 'payment_mode', ''), 'cash'), j ->> 'note',
+            coalesce(nullif(j ->> 'status', ''), 'pending'), coalesce((j ->> 'received_at')::timestamptz, now()), j ->> 'received_by',
+            (j ->> 'completed_at')::timestamptz, j ->> 'completed_by', (j ->> 'cancelled_at')::timestamptz, j ->> 'cancelled_by', j ->> 'cancel_reason',
+            coalesce(array(select jsonb_array_elements_text(coalesce(j -> 'entry_ids', '[]'::jsonb)))::uuid[], '{}'))
+    on conflict (id) do nothing;
+    if found then npj := npj + 1; end if;
+  end loop;
+  insert into audit_log (action, after) values ('restore', jsonb_build_object('entries_added', n, 'expenses_added', nx, 'pending_added', npj));
+  return jsonb_build_object('ok', true, 'entries_added', n, 'expenses_added', nx, 'pending_added', npj);
 end $$;
 
 -- Daily automatic backup: the app calls this after login. It stores one
@@ -601,7 +640,8 @@ begin
   values (today, cnt, jsonb_build_object('rates', get_rates(),
           'entries', coalesce((select jsonb_agg(to_jsonb(e) order by e.created_at) from entries e), '[]'::jsonb),
           'expenses', coalesce((select jsonb_agg(to_jsonb(x) order by x.created_at) from expenses x), '[]'::jsonb),
-          'handovers', coalesce((select jsonb_agg(to_jsonb(h) order by h.created_at) from handovers h), '[]'::jsonb)));
+          'handovers', coalesce((select jsonb_agg(to_jsonb(h) order by h.created_at) from handovers h), '[]'::jsonb),
+          'pending_jobs', coalesce((select jsonb_agg(to_jsonb(j) order by j.received_at) from pending_jobs j), '[]'::jsonb)));
   delete from backups where backup_day < today - 60;
   return jsonb_build_object('created', true, 'entries', cnt);
 end $$;
@@ -785,6 +825,102 @@ begin
   return res;
 end $$;
 
+
+-- ------------------------------------------------------ pending jobs (paid in advance) ---
+create or replace function public.add_pending(
+  p_token text, p_name text, p_print_qty int, p_print_price numeric, p_copy_qty int, p_copy_price numeric,
+  p_payment_mode text default 'cash', p_note text default null)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare v_sname text; row_ pending_jobs%rowtype; pq int := coalesce(p_print_qty, 0); cq int := coalesce(p_copy_qty, 0);
+        pp numeric := coalesce(p_print_price, 0); cp numeric := coalesce(p_copy_price, 0);
+begin
+  perform _require_session(p_token, 'staff');
+  select staff_name into v_sname from sessions where token = p_token;
+  if char_length(trim(coalesce(p_name, ''))) < 1 or char_length(trim(p_name)) > 60 then raise exception 'BAD_CUSTOMER'; end if;
+  if p_payment_mode not in ('cash', 'transfer') then raise exception 'BAD_PAYMENT'; end if;
+  if pq < 0 or cq < 0 or pq + cq < 1 then raise exception 'BAD_ITEMS'; end if;
+  if (pq > 0 and pp <= 0) or (cq > 0 and cp <= 0) then raise exception 'BAD_AMOUNT'; end if;
+  insert into pending_jobs (customer_name, print_qty, print_price, copy_qty, copy_price, payment_mode, note, received_by)
+  values (trim(p_name), pq, case when pq > 0 then pp else 0 end, cq, case when cq > 0 then cp else 0 end,
+          p_payment_mode, nullif(trim(coalesce(p_note, '')), ''), v_sname)
+  returning * into row_;
+  return to_jsonb(row_);
+end $$;
+
+-- p_status: 'pending' (oldest first) or 'done' / 'cancelled' (latest 60)
+create or replace function public.list_pending(p_token text, p_status text default 'pending')
+returns setof pending_jobs
+language plpgsql security definer set search_path = public
+as $$
+begin
+  perform _require_session(p_token, 'staff');
+  if p_status = 'pending' then
+    return query select * from pending_jobs where status = 'pending' order by received_at asc;
+  else
+    return query select * from pending_jobs where status = case when p_status = 'cancelled' then 'cancelled' else 'done' end
+                 order by coalesce(completed_at, cancelled_at) desc limit 60;
+  end if;
+end $$;
+
+create or replace function public.pending_summary(p_token text)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+begin
+  perform _require_session(p_token, 'staff');
+  return (select jsonb_build_object(
+    'count', count(*),
+    'held_cash',     coalesce(sum(print_price + copy_price) filter (where payment_mode = 'cash'), 0),
+    'held_transfer', coalesce(sum(print_price + copy_price) filter (where payment_mode = 'transfer'), 0),
+    'oldest', min((received_at at time zone 'Africa/Lagos')::date))
+    from pending_jobs where status = 'pending');
+end $$;
+
+-- The job is done: the held money becomes normal entries (dated now, logged by whoever did the job).
+create or replace function public.complete_pending(p_token text, p_id uuid, p_print_waste int default 0, p_copy_waste int default 0)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare j pending_jobs%rowtype; v_sname text; ids uuid[] := '{}'; e jsonb; nt text; out jsonb := '[]'::jsonb;
+begin
+  perform _require_session(p_token, 'staff');
+  select staff_name into v_sname from sessions where token = p_token;
+  select * into j from pending_jobs where id = p_id for update;
+  if not found then raise exception 'NOT_FOUND'; end if;
+  if j.status <> 'pending' then raise exception 'NOT_PENDING'; end if;
+  nt := left('Paid in advance: ' || j.customer_name || coalesce(' - ' || j.note, ''), 200);
+  if j.print_qty > 0 then
+    e := add_entry(p_token, 'print', j.print_qty, j.print_price, coalesce(p_print_waste, 0), nt, j.payment_mode);
+    ids := ids || (e ->> 'id')::uuid; out := out || jsonb_build_array(e);
+  end if;
+  if j.copy_qty > 0 then
+    e := add_entry(p_token, 'photocopy', j.copy_qty, j.copy_price, coalesce(p_copy_waste, 0), nt, j.payment_mode);
+    ids := ids || (e ->> 'id')::uuid; out := out || jsonb_build_array(e);
+  end if;
+  update pending_jobs set status = 'done', completed_at = now(), completed_by = v_sname, entry_ids = ids where id = p_id;
+  return jsonb_build_object('entries', out);
+end $$;
+
+-- Admin only: the customer takes the money back. A reason is required and the audit trail keeps it.
+create or replace function public.admin_cancel_pending(p_token text, p_id uuid, p_reason text)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+declare j pending_jobs%rowtype; v_sname text;
+begin
+  perform _require_session(p_token, 'admin');
+  select staff_name into v_sname from sessions where token = p_token;
+  if char_length(trim(coalesce(p_reason, ''))) < 3 then raise exception 'BAD_REASON'; end if;
+  select * into j from pending_jobs where id = p_id for update;
+  if not found then raise exception 'NOT_FOUND'; end if;
+  if j.status <> 'pending' then raise exception 'NOT_PENDING'; end if;
+  insert into audit_log (action, before, after) values ('pending_cancel', to_jsonb(j), jsonb_build_object('reason', trim(p_reason)));
+  update pending_jobs set status = 'cancelled', cancelled_at = now(), cancelled_by = coalesce(v_sname, 'Admin'), cancel_reason = trim(p_reason) where id = p_id;
+  return jsonb_build_object('ok', true);
+end $$;
+
 -- ----------------------------------------------------------------- grants --
 revoke all on function
   public._require_session(text, text) from public, anon, authenticated;
@@ -819,6 +955,11 @@ grant execute on function
   public.create_handover(text, date, date, text),
   public.list_handovers(text, int),
   public.admin_undo_handover(text, uuid),
-  public.add_entries(text, jsonb, text, text)
+  public.add_entries(text, jsonb, text, text),
+  public.add_pending(text, text, int, numeric, int, numeric, text, text),
+  public.list_pending(text, text),
+  public.pending_summary(text),
+  public.complete_pending(text, uuid, int, int),
+  public.admin_cancel_pending(text, uuid, text)
 to anon, authenticated;
 revoke all on function public._handover_totals(date, date) from public, anon, authenticated;

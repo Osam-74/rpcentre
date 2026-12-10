@@ -28,6 +28,10 @@ export default function Summary({ refreshKey }) {
   const { entries, loading } = useEntries(range.from, range.to, refreshKey);
   const { expenses } = useExpenses(range.from, range.to, refreshKey);
   const [handovers, setHandovers] = useState([]);
+  const [held, setHeld] = useState(null);
+  useEffect(() => { api.pendingSummary(token).then(setHeld).catch(() => setHeld(null)); }, [token, refreshKey]);
+  const heldTotal = held ? Number(held.held_cash) + Number(held.held_transfer) : 0;
+  const pending = held && Number(held.count) > 0 ? { count: Number(held.count), total: heldTotal } : null;
   useEffect(() => { api.listHandovers(token, 10).then((r) => setHandovers(r || [])).catch(() => setHandovers([])); }, [token, refreshKey]);
   const s = summarise(entries);
   const x = summariseExpenses(expenses);
@@ -59,6 +63,14 @@ export default function Summary({ refreshKey }) {
         </div>
       </div>
 
+      {pending && (
+        <div className="card p-5 border-gold-600/40 bg-gold-100/60">
+          <div className="h-serif text-lg mb-1">Held for pending jobs</div>
+          <div className="text-2xl font-black text-navy-900">{naira(pending.total)}</div>
+          <p className="text-xs text-mute mt-1">{pending.count} job(s) paid in advance, not done yet. This money is not included in the totals above and joins them when each job is marked done.</p>
+        </div>
+      )}
+
       {staffRows.length > 1 && (
         <div className="card p-5">
           <div className="h-serif text-lg mb-3">By staff</div>
@@ -88,8 +100,8 @@ export default function Summary({ refreshKey }) {
         <div>
           <div className="h-serif text-base mb-2">Summary table</div>
           <div className="flex gap-2">
-            <button className="btn-navy flex-1" disabled={none} onClick={() => downloadSummaryCsv(entries, range.from, range.to, expenses)}>Excel/CSV</button>
-            <button className="btn-navy flex-1" disabled={none} onClick={() => downloadSummaryPdf(entries, range.from, range.to, expenses)}>PDF</button>
+            <button className="btn-navy flex-1" disabled={none} onClick={() => downloadSummaryCsv(entries, range.from, range.to, expenses, pending)}>Excel/CSV</button>
+            <button className="btn-navy flex-1" disabled={none} onClick={() => downloadSummaryPdf(entries, range.from, range.to, expenses, pending)}>PDF</button>
           </div>
         </div>
         <div>

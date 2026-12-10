@@ -6,6 +6,7 @@ import { useSession } from '../lib/session.jsx';
 import { useToast } from './Toast.jsx';
 import PaySelect from './PaySelect.jsx';
 import RateChips from './RateChips.jsx';
+import AdvanceBox from './AdvanceBox.jsx';
 
 export default function EntryForm({ type, rates, onSaved, title }) {
   const { token } = useSession();
@@ -19,6 +20,8 @@ export default function EntryForm({ type, rates, onSaved, title }) {
   const [note, setNote] = useState('');
   const [pay, setPay] = useState('cash');
   const [busy, setBusy] = useState(false);
+  const [advance, setAdvance] = useState(false); // paid in advance, job not done yet
+  const [who, setWho] = useState('');
 
   const unitOne = isPrint ? 'page' : 'copy';
   const unitMany = isPrint ? 'pages' : 'copies';
@@ -36,7 +39,7 @@ export default function EntryForm({ type, rates, onSaved, title }) {
   const adjusted = hasOverride && final !== calc;
 
   // Payment mode is kept between entries (most jobs in a row use the same mode).
-  const reset = () => { setQty(''); setPaid(''); setOverride(''); setWaste(''); setNote(''); };
+  const reset = () => { setQty(''); setPaid(''); setOverride(''); setWaste(''); setNote(''); setAdvance(false); setWho(''); };
 
   const submit = async (e) => {
     e.preventDefault();
@@ -44,8 +47,18 @@ export default function EntryForm({ type, rates, onSaved, title }) {
     if (byPrice && q < 1) { toast(`${naira(paidNum)} is less than the price of one ${isPrint ? 'page' : 'copy'}.`, 'err'); return; }
     if (!byPrice && q < 1) { toast(`Enter the number of ${unit}.`, 'err'); return; }
     if (hasOverride && (!Number.isFinite(final) || final < 0)) { toast('Enter a valid price.', 'err'); return; }
+    if (advance && !who.trim()) { toast('Enter the customer or representative name.', 'err'); return; }
+    if (advance && !(final >= 1)) { toast('Enter a price above ₦0 for a job paid in advance.', 'err'); return; }
     setBusy(true);
     try {
+      if (advance) {
+        await api.addPending(token, {
+          name: who, print_qty: isPrint ? q : 0, print_price: isPrint ? final : 0,
+          copy_qty: isPrint ? 0 : q, copy_price: isPrint ? 0 : final, payment_mode: pay, note,
+        });
+        toast(`Saved as pending for ${who.trim()}: ${naira(final)} is held until the job is done.`);
+        reset(); onSaved?.(); return;
+      }
       await api.addEntry(token, {
         type, quantity: q, final_price: hasOverride ? final : null,
         waste: Math.max(0, Math.floor(Number(waste)) || 0), note, payment_mode: pay,
@@ -118,21 +131,24 @@ export default function EntryForm({ type, rates, onSaved, title }) {
               onChange={(e) => setOverride(e.target.value.replace(/\D/g, '').slice(0, 7))} />
           </div>
         )}
-        <div>
-          <label className="label">Waste (sheets) <span className="normal-case font-medium">optional</span></label>
-          <input className="field" inputMode="numeric" value={waste} placeholder="0"
-            onChange={(e) => setWaste(e.target.value.replace(/\D/g, '').slice(0, 5))} />
-        </div>
+        {!advance && (
+          <div>
+            <label className="label">Waste (sheets) <span className="normal-case font-medium">optional</span></label>
+            <input className="field" inputMode="numeric" value={waste} placeholder="0"
+              onChange={(e) => setWaste(e.target.value.replace(/\D/g, '').slice(0, 5))} />
+          </div>
+        )}
       </div>
 
       <PaySelect value={pay} onChange={setPay} />
+      <AdvanceBox on={advance} onChange={setAdvance} name={who} onName={setWho} />
 
       <div>
         <label className="label">Note <span className="normal-case font-medium">optional</span></label>
         <input className="field !text-base" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} placeholder="e.g. Staff job, reduced price" />
       </div>
 
-      <button className="btn-gold w-full !py-4 text-lg" disabled={busy || q < 1}>{busy ? 'Saving...' : `Save entry (${pay === 'cash' ? 'Cash' : 'Transfer'})`}</button>
+      <button className="btn-gold w-full !py-4 text-lg" disabled={busy || q < 1}>{busy ? 'Saving...' : advance ? `Save as pending (${pay === 'cash' ? 'Cash' : 'Transfer'})` : `Save entry (${pay === 'cash' ? 'Cash' : 'Transfer'})`}</button>
     </form>
   );
 }

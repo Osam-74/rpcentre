@@ -191,7 +191,7 @@ function staffCsvRows(entries) {
   return [[], ['Logged by', 'Jobs', '', 'Amount (NGN)'], ...st.map((r) => [r.name, r.jobs, '', r.amount])];
 }
 
-export function summaryCsv(entries, from, to, expenses = []) {
+export function summaryCsv(entries, from, to, expenses = [], pending = null) {
   const s = summarise(entries);
   const x = summariseExpenses(expenses);
   return toCsv([
@@ -208,14 +208,15 @@ export function summaryCsv(entries, from, to, expenses = []) {
     [],
     ['Grand total', s.print.jobs + s.photocopy.jobs, s.print.qty + s.photocopy.qty, s.grand],
     ...(expenses.length ? [['Total expenses', x.count, '', x.total], ['Balance after expenses', '', '', s.grand - x.total]] : []),
+    ...(pending ? [[], ['Held for pending jobs (paid in advance and not done yet - not included above)', pending.count, '', pending.total]] : []),
   ]);
 }
 
-export function downloadSummaryCsv(entries, from, to, expenses = []) {
-  downloadBlob(summaryCsv(entries, from, to, expenses), `reprography_summary_${from}_to_${to}.csv`);
+export function downloadSummaryCsv(entries, from, to, expenses = [], pending = null) {
+  downloadBlob(summaryCsv(entries, from, to, expenses, pending), `reprography_summary_${from}_to_${to}.csv`);
 }
 
-export async function downloadSummaryPdf(entries, from, to, expenses = []) {
+export async function downloadSummaryPdf(entries, from, to, expenses = [], pending = null) {
   const logo = await loadLogo();
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   header(doc, 'Summary', from, to, logo);
@@ -232,6 +233,7 @@ export async function downloadSummaryPdf(entries, from, to, expenses = []) {
       ...(summariseByStaff(entries).length > 1 ? summariseByStaff(entries).map((r) => [`Logged by ${r.name}`, r.jobs, '', nairaPdf(r.amount)]) : []),
       ['Grand total', s.print.jobs + s.photocopy.jobs, s.print.qty + s.photocopy.qty, nairaPdf(s.grand)],
       ...(expenses.length ? [['Total expenses', x.count, '', nairaPdf(x.total)], ['Balance after expenses', '', '', nairaPdf(s.grand - x.total)]] : []),
+      ...(pending ? [['Held for pending jobs (not included above)', pending.count, '', nairaPdf(pending.total)]] : []),
     ],
     showFoot: 'lastPage',
     styles: { fontSize: 11, cellPadding: 4 },

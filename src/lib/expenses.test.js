@@ -74,3 +74,14 @@ describe('report row order and edit markers', () => {
     expect(csv).not.toContain('150');
   });
 });
+
+describe('summary report shows money held for pending jobs', () => {
+  const entries = [entry('print', 3, 250)];
+  it('adds a clearly separate line when jobs are pending', () => {
+    const csv = summaryCsv(entries, '2026-12-01', '2026-12-05', [], { count: 2, total: 1500 });
+    expect(csv).toContain('Held for pending jobs (paid in advance and not done yet - not included above),2,,1500');
+  });
+  it('adds nothing when none are pending', () => {
+    expect(summaryCsv(entries, '2026-12-01', '2026-12-05', [], null)).not.toContain('pending');
+  });
+});

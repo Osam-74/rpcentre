@@ -6,11 +6,12 @@ import { useSession } from '../lib/session.jsx';
 import { useToast } from './Toast.jsx';
 import PaySelect from './PaySelect.jsx';
 import RateChips from './RateChips.jsx';
+import AdvanceBox from './AdvanceBox.jsx';
 
 const digits = (set, max) => (e) => set(e.target.value.replace(/\D/g, '').slice(0, max));
 
 // One line (printing or photocopy): the input on the left, its price in front of it on the right.
-function Line({ type, by, value, onValue, waste, onWaste, rates }) {
+function Line({ type, by, value, onValue, waste, onWaste, rates, hideWaste }) {
   const isPrint = type === 'print';
   const byPrice = by === 'price';
   const n = Math.floor(Number(value)) || 0;
@@ -41,11 +42,13 @@ function Line({ type, by, value, onValue, waste, onWaste, rates }) {
             : `${naira(rev.cost)} buys ${qty} ${unit}${rev.left > 0 ? `; ${naira(rev.left)} is left over` : ''}.`}
         </p>
       )}
-      <div className="mt-3 flex items-center gap-3">
-        <label className="label !mb-0 shrink-0" htmlFor={`${id}-waste`}>Waste (sheets)</label>
-        <input id={`${id}-waste`} className="field !text-base !py-2 !w-24 text-center" inputMode="numeric" value={waste} placeholder="0" onChange={digits(onWaste, 5)} />
-        <span className="text-xs text-mute">optional</span>
-      </div>
+      {!hideWaste && (
+        <div className="mt-3 flex items-center gap-3">
+          <label className="label !mb-0 shrink-0" htmlFor={`${id}-waste`}>Waste (sheets)</label>
+          <input id={`${id}-waste`} className="field !text-base !py-2 !w-24 text-center" inputMode="numeric" value={waste} placeholder="0" onChange={digits(onWaste, 5)} />
+          <span className="text-xs text-mute">optional</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -61,6 +64,8 @@ export default function CombinedForm({ rates, onSaved, title }) {
   const [pay, setPay] = useState('cash');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [advance, setAdvance] = useState(false);
+  const [who, setWho] = useState('');
   const byPrice = by === 'price';
 
   const calc = (type, v) => {
@@ -70,7 +75,7 @@ export default function CombinedForm({ rates, onSaved, title }) {
   };
   const p = calc('print', pv); const c = calc('photocopy', cv);
   const total = p.price + c.price;
-  const reset = () => { setPv(''); setCv(''); setPw(''); setCw(''); setNote(''); };
+  const reset = () => { setPv(''); setCv(''); setPw(''); setCw(''); setNote(''); setAdvance(false); setWho(''); };
 
   const submit = async (e) => {
     e.preventDefault();
@@ -80,8 +85,18 @@ export default function CombinedForm({ rates, onSaved, title }) {
       if (line.qty >= 1) items.push({ type, quantity: line.qty, final_price: byPrice ? line.paid : null, waste: Math.floor(Number(w)) || 0 });
     }
     if (!items.length) { toast('Enter printing, photocopy, or both.', 'err'); return; }
+    if (advance && !who.trim()) { toast('Enter the customer or representative name.', 'err'); return; }
     setBusy(true);
     try {
+      if (advance) {
+        const pi = items.find((i) => i.type === 'print'); const ci = items.find((i) => i.type === 'photocopy');
+        await api.addPending(token, {
+          name: who, print_qty: pi ? p.qty : 0, print_price: pi ? p.price : 0,
+          copy_qty: ci ? c.qty : 0, copy_price: ci ? c.price : 0, payment_mode: pay, note,
+        });
+        toast(`Saved as pending for ${who.trim()}: ${naira(total)} is held until the job is done.`);
+        reset(); onSaved?.(); return;
+      }
       await api.addEntries(token, items, pay, note);
       toast(`Saved: ${items.map((i) => `${i.type === 'print' ? 'Printing' : 'Photocopy'} ${naira(i.type === 'print' ? p.price : c.price)}`).join(' + ')} = ${naira(total)} (${pay === 'cash' ? 'Cash' : 'Transfer'})`);
       reset(); onSaved?.();
@@ -102,8 +117,8 @@ export default function CombinedForm({ rates, onSaved, title }) {
         ))}
       </div>
 
-      <Line type="print" by={by} value={pv} onValue={setPv} waste={pw} onWaste={setPw} rates={rates} />
-      <Line type="photocopy" by={by} value={cv} onValue={setCv} waste={cw} onWaste={setCw} rates={rates} />
+      <Line type="print" by={by} value={pv} onValue={setPv} waste={pw} onWaste={setPw} rates={rates} hideWaste={advance} />
+      <Line type="photocopy" by={by} value={cv} onValue={setCv} waste={cw} onWaste={setCw} rates={rates} hideWaste={advance} />
 
       <div className="rounded-2xl bg-navy-900 text-white p-4 text-center" aria-live="polite">
         <div className="text-[11px] font-bold uppercase tracking-wider text-white/70">Total to pay</div>
@@ -112,11 +127,12 @@ export default function CombinedForm({ rates, onSaved, title }) {
       </div>
 
       <PaySelect value={pay} onChange={setPay} />
+      <AdvanceBox on={advance} onChange={setAdvance} name={who} onName={setWho} />
       <div>
         <label className="label" htmlFor="combo-note">Note <span className="normal-case font-medium">optional</span></label>
         <input id="combo-note" className="field !text-base" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} placeholder="e.g. Staff job" />
       </div>
-      <button className="btn-gold w-full !py-4 text-lg" disabled={busy || total < 1}>{busy ? 'Saving...' : `Save both (${pay === 'cash' ? 'Cash' : 'Transfer'})`}</button>
+      <button className="btn-gold w-full !py-4 text-lg" disabled={busy || total < 1}>{busy ? 'Saving...' : advance ? `Save both as pending (${pay === 'cash' ? 'Cash' : 'Transfer'})` : `Save both (${pay === 'cash' ? 'Cash' : 'Transfer'})`}</button>
       <p className="text-xs text-mute -mt-2">Each part is saved as its own entry and appears in its own Printing or Photocopy records.</p>
     </form>
   );
