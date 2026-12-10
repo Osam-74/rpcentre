@@ -521,19 +521,34 @@ describe('pending jobs (paid in advance)', () => {
     await expect(call('complete_pending', [tok, job.id, 0, 0])).rejects.toThrow(/NOT_PENDING/);
   });
 
-  it('only the admin can cancel, with a reason, and it is audited', async () => {
+  it('staff can cancel a pending job (reason required): no entry is created and it is audited', async () => {
     const ada = (await q('select * from public.list_pending($1, $2)', [tok, 'pending']))[0];
     const n0 = await entryCount();
-    await expect(call('admin_cancel_pending', [tok, ada.id, 'refund'])).rejects.toThrow(/ADMIN_ONLY/);
-    await expect(call('admin_cancel_pending', [adm, ada.id, ' '])).rejects.toThrow(/BAD_REASON/);
-    await call('admin_cancel_pending', [adm, ada.id, 'Customer took money back']);
+    const b0 = await call('balance_summary', [tok]);
+    await expect(call('cancel_pending', [tok, ada.id, ' '])).rejects.toThrow(/BAD_REASON/);
+    await expect(call('cancel_pending', ['nope', ada.id, 'refund'])).rejects.toThrow(/SESSION_EXPIRED/);
+    await call('cancel_pending', [tok, ada.id, 'Customer took money back']);
     expect(await entryCount()).toBe(n0);                                   // cancelling never creates entries
-    expect(Number((await call('pending_summary', [tok])).count)).toBe(0);
+    const b1 = await call('balance_summary', [tok]);
+    expect(b1.collected_cash).toEqual(b0.collected_cash);                  // and never touches the balance
+    expect(Number((await call('pending_summary', [tok])).count)).toBe(0); // no longer held
     await expect(call('complete_pending', [tok, ada.id, 0, 0])).rejects.toThrow(/NOT_PENDING/);
+    await expect(call('cancel_pending', [tok, ada.id, 'again please'])).rejects.toThrow(/NOT_PENDING/);
+    const row = (await q('select * from public.list_pending($1, $2)', [tok, 'cancelled']))[0];
+    expect(row.cancelled_by).toBe('Staff');
+    expect(row.cancel_reason).toBe('Customer took money back');
     const audit = await q('select * from public.admin_audit($1, 200)', [adm]);
-    const row = audit.find((a) => a.action === 'pending_cancel');
-    expect(row.before.customer_name).toBe('Ada');
-    expect(row.after.reason).toBe('Customer took money back');
+    const a = audit.find((x) => x.action === 'pending_cancel');
+    expect(a.before.customer_name).toBe('Ada');
+    expect(a.after.reason).toBe('Customer took money back');
+    expect(a.after.by).toBe('Staff');
+  });
+
+  it('the admin can cancel too', async () => {
+    const j = await call('add_pending', [tok, 'Tunde', 2, 150, 0, 0, 'cash', null]);
+    await call('cancel_pending', [adm, j.id, 'Wrong amount taken']);
+    const row = await one('select status from pending_jobs where id = $1', [j.id]);
+    expect(row.status).toBe('cancelled');
   });
 
   it('backups keep pending jobs and restore brings them back', async () => {

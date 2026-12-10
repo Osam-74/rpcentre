@@ -175,7 +175,7 @@ function describe(a) {
   if (a.action === 'delete') return `${kind}: ${b.quantity} x, ${naira(b.final_price)}, ${b.payment_mode || 'cash'} (saved ${fmtDateTime(b.created_at)})`;
   if (a.action === 'rates_change') return `Print ${naira(b.print_bundle_price)}/${naira(b.print_single_price)}, Copy ${naira(b.copy_bundle_price)}/${naira(b.copy_single_price)} to Print ${naira(n.print_bundle_price)}/${naira(n.print_single_price)}, Copy ${naira(n.copy_bundle_price)}/${naira(n.copy_single_price)}`;
   if (a.action === 'restore') return `${n.entries_added} entries added${n.expenses_added ? `, ${n.expenses_added} expenses added` : ''}`;
-  if (a.action === 'pending_cancel') return `${b.customer_name}: ${naira(Number(b.print_price) + Number(b.copy_price))} returned (${n.reason || 'no reason'})`;
+  if (a.action === 'pending_cancel') return `${b.customer_name}: ${naira(Number(b.print_price) + Number(b.copy_price))} returned. ${n.reason || 'No reason'}${n.by ? ` (cancelled by ${n.by})` : ''}`;
   if (a.action === 'handover') return `${fmtDateShort(String(n.from_date))} to ${fmtDateShort(String(n.to_date))}: ${naira(n.amount)} (${n.staff_name || 'unknown'})`;
   if (a.action === 'handover_undo') return `${fmtDateShort(String(b.from_date))} to ${fmtDateShort(String(b.to_date))}: ${naira(b.amount)} counts as available again`;
   if (a.action === 'expense_delete') return `${naira(b.amount)}, ${b.description}, ${fmtDateShort(String(b.expense_date))}`;
@@ -252,7 +252,7 @@ function PendingAdmin({ onChanged }) {
   const load = useCallback(() => api.listPending(token, 'pending').then(setList).catch(() => setList([])), [token]);
   useEffect(() => { load(); }, [load]);
   const cancel = async (j) => {
-    try { await api.admin.cancelPending(token, j.id, reason); toast(`${j.customer_name}'s pending job was cancelled. Return ${naira(jobAmount(j))} to them.`); setOpenId(null); setReason(''); load(); onChanged?.(); }
+    try { await api.cancelPending(token, j.id, reason); toast(`${j.customer_name}'s pending job was cancelled. Return ${naira(jobAmount(j))} to them.`); setOpenId(null); setReason(''); load(); onChanged?.(); }
     catch (e) { toast(e.message, 'err'); }
   };
   if (!list) return <p className="text-sm text-mute">Loading...</p>;
@@ -356,7 +356,7 @@ export default function AdminApp() {
           <RatesForm key={JSON.stringify(rates)} rates={rates} onSaved={setRates} />
         </Section>
         <Section title="Handovers" hint="Funds handed over by staff. Undoing one makes its entries and expenses editable and available again."><Handovers onChanged={bumpAudit} /></Section>
-        <Section title="Pending jobs" hint="Money paid in advance for jobs not done yet. Only you can cancel one, when the customer takes the money back."><PendingAdmin onChanged={bumpAudit} /></Section>
+        <Section title="Pending jobs" hint="Money paid in advance for jobs not done yet. Staff can cancel one from their Pending tab (a reason is required); you can cancel here too."><PendingAdmin onChanged={bumpAudit} /></Section>
         <Section title="Export and backup" hint="Restore only adds missing entries. It never overwrites or deletes existing records."><Backups /></Section>
         <Section title="Audit trail" hint="Every edit and delete, with what changed and when."><Audit refreshKey={auditKey} /></Section>
       </main>

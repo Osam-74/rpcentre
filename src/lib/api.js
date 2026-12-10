@@ -78,6 +78,7 @@ export const api = {
   addPending: (token, j) =>
     rpc('add_pending', { p_token: token, p_name: j.name, p_print_qty: j.print_qty, p_print_price: j.print_price, p_copy_qty: j.copy_qty, p_copy_price: j.copy_price, p_payment_mode: j.payment_mode, p_note: j.note ?? '' }),
   listPending: (token, status = 'pending') => rpc('list_pending', { p_token: token, p_status: status }),
+  cancelPending: (token, id, reason) => rpc('cancel_pending', { p_token: token, p_id: id, p_reason: reason }),
   pendingSummary: (token) => rpc('pending_summary', { p_token: token }),
   completePending: (token, id, printWaste = 0, copyWaste = 0) => rpc('complete_pending', { p_token: token, p_id: id, p_print_waste: printWaste, p_copy_waste: copyWaste }),
   addExpense: (token, x) =>
@@ -98,7 +99,6 @@ export const api = {
     audit: (token, limit = 300) => rpc('admin_audit', { p_token: token, p_limit: limit }),
     exportAll: (token) => rpc('admin_export_all', { p_token: token }),
     restore: (token, data) => rpc('admin_restore', { p_token: token, p_data: data }),
-    cancelPending: (token, id, reason) => rpc('admin_cancel_pending', { p_token: token, p_id: id, p_reason: reason }),
     undoHandover: (token, id) => rpc('admin_undo_handover', { p_token: token, p_id: id }),
     listBackups: (token) => rpc('admin_list_backups', { p_token: token }),
     getBackup: (token, id) => rpc('admin_get_backup', { p_token: token, p_id: id }),

@@ -903,20 +903,23 @@ begin
   return jsonb_build_object('entries', out);
 end $$;
 
--- Admin only: the customer takes the money back. A reason is required and the audit trail keeps it.
-create or replace function public.admin_cancel_pending(p_token text, p_id uuid, p_reason text)
+-- The customer takes the money back. Staff or admin can cancel; a reason is required and the audit trail
+-- keeps who did it. Cancelling never creates an entry, so a cancelled job never appears in any report.
+drop function if exists public.admin_cancel_pending(text, uuid, text);
+create or replace function public.cancel_pending(p_token text, p_id uuid, p_reason text)
 returns jsonb
 language plpgsql security definer set search_path = public
 as $$
 declare j pending_jobs%rowtype; v_sname text;
 begin
-  perform _require_session(p_token, 'admin');
+  perform _require_session(p_token, 'staff');
   select staff_name into v_sname from sessions where token = p_token;
   if char_length(trim(coalesce(p_reason, ''))) < 3 then raise exception 'BAD_REASON'; end if;
   select * into j from pending_jobs where id = p_id for update;
   if not found then raise exception 'NOT_FOUND'; end if;
   if j.status <> 'pending' then raise exception 'NOT_PENDING'; end if;
-  insert into audit_log (action, before, after) values ('pending_cancel', to_jsonb(j), jsonb_build_object('reason', trim(p_reason)));
+  insert into audit_log (action, before, after)
+  values ('pending_cancel', to_jsonb(j), jsonb_build_object('reason', trim(p_reason), 'by', coalesce(v_sname, 'Admin')));
   update pending_jobs set status = 'cancelled', cancelled_at = now(), cancelled_by = coalesce(v_sname, 'Admin'), cancel_reason = trim(p_reason) where id = p_id;
   return jsonb_build_object('ok', true);
 end $$;
@@ -960,6 +963,6 @@ grant execute on function
   public.list_pending(text, text),
   public.pending_summary(text),
   public.complete_pending(text, uuid, int, int),
-  public.admin_cancel_pending(text, uuid, text)
+  public.cancel_pending(text, uuid, text)
 to anon, authenticated;
 revoke all on function public._handover_totals(date, date) from public, anon, authenticated;

@@ -21,6 +21,8 @@ export default function PendingJobs({ refreshKey, onChanged }) {
   const toast = useToast();
   const [jobs, setJobs] = useState(null);
   const [openId, setOpenId] = useState(null);
+  const [cancelId, setCancelId] = useState(null);
+  const [reason, setReason] = useState('');
   const [pw, setPw] = useState(''); const [cw, setCw] = useState('');
   const [busy, setBusy] = useState(false);
   const [recent, setRecent] = useState(null);
@@ -38,7 +40,15 @@ export default function PendingJobs({ refreshKey, onChanged }) {
     } catch (e) { toast(e.message, 'err'); }
   };
 
-  const open = (j) => { setOpenId(j.id); setPw(''); setCw(''); };
+  const open = (j) => { setOpenId(j.id); setCancelId(null); setPw(''); setCw(''); };
+  const cancel = async (j) => {
+    setBusy(true);
+    try {
+      await api.cancelPending(token, j.id, reason);
+      toast(`Cancelled. Return ${naira(jobAmount(j))} to ${j.customer_name}. It is not counted anywhere.`);
+      setCancelId(null); setReason(''); load(); if (recent) loadRecent(); onChanged?.();
+    } catch (e) { toast(e.message, 'err'); load(); } finally { setBusy(false); }
+  };
   const done = async (j) => {
     setBusy(true);
     try {
@@ -98,8 +108,23 @@ export default function PendingJobs({ refreshKey, onChanged }) {
                   <button className="btn-ghost" onClick={() => setOpenId(null)}>Not yet</button>
                 </div>
               </div>
+            ) : cancelId === j.id ? (
+              <div className="mt-3 rounded-2xl bg-red-50 border border-red-200 p-4 space-y-3">
+                <p className="text-sm font-bold text-ink">Cancel this job? {naira(jobAmount(j))} must be returned to the customer. It will not be counted in any record or report.</p>
+                <div>
+                  <label className="label" htmlFor={`rs-${j.id}`}>Reason for cancelling</label>
+                  <input id={`rs-${j.id}`} className="field !text-base !py-2.5" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Customer asked for a refund" autoFocus />
+                </div>
+                <div className="flex gap-2">
+                  <button className="btn-danger flex-1" disabled={busy || reason.trim().length < 3} onClick={() => cancel(j)}>{busy ? 'Saving...' : 'Yes, cancel job'}</button>
+                  <button className="btn-ghost" onClick={() => { setCancelId(null); setReason(''); }}>Keep</button>
+                </div>
+              </div>
             ) : (
-              <button className="btn-navy w-full mt-3 !py-3" onClick={() => open(j)}>Mark as done</button>
+              <div className="mt-3 flex gap-2">
+                <button className="btn-navy flex-1 !py-3" onClick={() => open(j)}>Mark as done</button>
+                <button className="btn rounded-2xl bg-red-50 text-red-700 border border-red-200 !px-5" onClick={() => { setCancelId(j.id); setOpenId(null); setReason(''); }}>Cancel</button>
+              </div>
             )}
           </div>
         );
